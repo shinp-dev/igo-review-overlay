@@ -17,7 +17,7 @@ public final class MainActivity extends Activity {
     private static final int MODEL_REQUEST=1002;
     private final int[] visitValues={50,100,200,500,1000};
     private AppSettings settings;
-    private Spinner visits,candidates,metric,model,power;
+    private Spinner visits,candidates,metric,model,power,boardSize;
     private SeekBar opacity,fontSize;
     private CheckBox autoRefresh;
     private TextView modelStatus;
@@ -33,11 +33,12 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(0xfff4f8fb);
         scroll.addView(root);
         TextView heading=new TextView(this);
-        heading.setText("囲碁クエスト 9路解析");heading.setTextSize(24);heading.setTextColor(0xff12435e);
+        heading.setText("囲碁クエスト 9路・13路解析");heading.setTextSize(24);heading.setTextColor(0xff12435e);
         root.addView(heading);
         note(root,"終局後の振り返り用。囲碁クエストに重ねてKataGoの候補手を一手ずつ表示します。");
+        boardSize=spinner(root,"盤面サイズ",new String[]{"9路（9×9）","13路（13×13）"},settings.boardSize()==13?1:0);
         section(root,"端末内KataGo");
-        note(root,"KataGo CPUエンジン、軽量モデル、9路専用モデルをAPKに同梱。PC・通信は不要です。9路専用モデルは棋力重視ですが、処理時間・発熱・メモリ使用量が増える可能性があります。");
+        note(root,"KataGo CPUエンジン、軽量モデル、9路専用モデルをAPKに同梱。PC・通信は不要です。13路で9路専用モデルを選んだ場合は軽量モデルに切り替えます。9路専用モデルは棋力重視ですが、処理時間・発熱・メモリ使用量が増える可能性があります。");
         model=spinner(root,"使用するAIモデル",modelOptions(),settings.modelChoice());
         modelStatus=new TextView(this);
         modelStatus.setTextSize(13);
@@ -99,9 +100,10 @@ public final class MainActivity extends Activity {
         });
         root.addView(fontSize);
         button(root,"盤面枠の位置をリセット",()->{
+            settings.setBoardSize(boardSize.getSelectedItemPosition()==1?13:9);
             settings.resetGrid();Toast.makeText(this,"次回開始時に枠を初期化します",Toast.LENGTH_SHORT).show();
         });
-        note(root,"開始後、「枠調整」で左上・右下のハンドルを9路盤の外周交点に合わせ、「調整完了」を押してください。盤面上の緑バーで評価値をオン／オフできます。");
+        note(root,"開始後、「枠調整」で左上・右下のハンドルを選択した路数の盤面の外周交点に合わせ、「調整完了」を押してください。盤面上の緑バーで評価値をオン／オフできます。");
         button(root,"設定を保存",this::save);
         button(root,"盤面解析を開始",()->{
             save();
@@ -119,9 +121,10 @@ public final class MainActivity extends Activity {
     private void refreshModelStatus(){
         if(modelStatus==null)return;
         String label=settings.customModelLabel();
-        String active=settings.modelChoice()==1?"同梱の9路専用 b18":settings.modelChoice()==2?
+        int choice=AppSettings.effectiveModelChoice(settings.boardSize(),settings.modelChoice());
+        String active=choice==1?"同梱の9路専用 b18":choice==2?
             label+"（取り込み済み）":"同梱の軽量 g170 b6c96";
-        modelStatus.setText("選択中: "+active);
+        modelStatus.setText("選択中: "+active+(choice!=settings.modelChoice()?"（13路用に自動切替）":""));
     }
     private String[] modelOptions(){
         if(settings.customModelHash().isEmpty())
@@ -168,6 +171,7 @@ public final class MainActivity extends Activity {
             opacity.getProgress()+20,autoRefresh.isChecked());
         settings.setFontScalePercent(70+fontSize.getProgress()*10);
         settings.setSearchThreads(new int[]{2,4,6}[power.getSelectedItemPosition()]);
+        settings.setBoardSize(boardSize.getSelectedItemPosition()==1?13:9);
         settings.setModelChoice(model.getSelectedItemPosition());
         refreshModelStatus();
         Toast.makeText(this,"設定を保存しました",Toast.LENGTH_SHORT).show();

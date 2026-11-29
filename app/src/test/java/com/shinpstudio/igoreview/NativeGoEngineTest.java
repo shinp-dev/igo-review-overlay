@@ -33,6 +33,16 @@ public class NativeGoEngineTest {
         assertTrue(actual.contains("AB[aa]"));
         assertTrue(actual.contains("AW[ii]"));
     }
+    @Test public void thirteenSgfAndAnalysis() {
+        int[] grid=new int[169];grid[0]=1;grid[168]=2;
+        BoardRecognizer.Position p=new BoardRecognizer.Position(grid,168,1);
+        assertEquals("(;GM[1]FF[4]SZ[13]KM[7]RU[Chinese]PL[B]AB[aa]AW[mm])",NativeGoAnalysisEngine.sgfFor(p,1));
+        String lines="info move N1 visits 90 winrate 0.75 scoreLead 4.1 order 0 rootInfo visits 90 winrate 0.7 scoreLead 3.0";
+        assertEquals(168,NativeGoAnalysisEngine.parseAnalysis(lines,1,13).moves.get(0).index);
+        assertEquals(0,AppSettings.effectiveModelChoice(13,1));
+        assertEquals(1,AppSettings.effectiveModelChoice(9,1));
+        assertEquals(2,AppSettings.effectiveModelChoice(13,2));
+    }
     @Test public void gtPInfoParsing() {
         String lines = "info move A9 visits 90 winrate 0.75 scoreLead 4.1 order 0 pv A9 " +
             "info move J1 visits 6 winrate 0.42 scoreLead -3.3 order 1 pv J1 " +

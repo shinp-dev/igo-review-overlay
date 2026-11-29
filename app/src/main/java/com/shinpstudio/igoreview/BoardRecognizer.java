@@ -4,7 +4,7 @@ import android.media.Image;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
-/** 9x9 board detector. Frame edges MUST align with the four outermost intersections. */
+/** 9x9 / 13x13 board detector. Frame edges MUST align with the four outermost intersections. */
 final class BoardRecognizer {
     static final int EMPTY=0,BLACK=1,WHITE=2,UNKNOWN=3;
     // Sample around the stone beyond the last-move ring and away from the grid
@@ -23,28 +23,36 @@ final class BoardRecognizer {
     }
     static final class Position {
         final int[] stones;
-        final int last,turn;
-        Position(int[] stones,int last,int turn){this.stones=stones;this.last=last;this.turn=turn;}
+        final int last,turn,size;
+        Position(int[] stones,int last,int turn){this.size=stones.length==81?9:stones.length==169?13:0;if(size==0)throw new IllegalArgumentException("Unsupported board size");this.stones=stones;this.last=last;this.turn=turn;}
         boolean sameStones(Position p){return p!=null&&Arrays.equals(stones,p.stones);}
         boolean same(Position p){return sameStones(p)&&turn==p.turn;}
     }
     static Position read(Image image,Rect frame){
+        return read(image,frame,9);
+    }
+    static Position read(Image image,Rect frame,int size){
         Image.Plane plane=image.getPlanes()[0];
         return read(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride(),
-            image.getWidth(), image.getHeight(), frame.left, frame.top, frame.right, frame.bottom);
+            image.getWidth(), image.getHeight(), frame.left, frame.top, frame.right, frame.bottom,size);
     }
     static Position read(ByteBuffer data, int stride, int pixelStride, int width, int height,
             int left, int top, int right, int bottom) {
+        return read(data,stride,pixelStride,width,height,left,top,right,bottom,9);
+    }
+    static Position read(ByteBuffer data, int stride, int pixelStride, int width, int height,
+            int left, int top, int right, int bottom,int size) {
+        if(size!=9&&size!=13)throw new IllegalArgumentException("Unsupported board size");
         int boardWidth = right - left, boardHeight = bottom - top;
-        float stepX = boardWidth / 8f, stepY = boardHeight / 8f;
+        float stepX = boardWidth / (float)(size-1), stepY = boardHeight / (float)(size-1);
         int marginX = Math.round(stepX * .30f), marginY = Math.round(stepY * .30f);
         if (boardWidth < 240 || boardHeight < 240 || Math.abs(boardWidth - boardHeight) > boardWidth * .07f
                 || left < marginX || top < marginY || right + marginX >= width || bottom + marginY >= height) {
-            throw new RecognitionException("盤面枠を9路の外周交点に合わせてください",
+            throw new RecognitionException("盤面枠を"+size+"路の外周交点に合わせてください",
                 "frame does not fit the image with sampling margins " + marginX + "x" + marginY);
         }
-        int[] board=new int[81];int markers=0,markedIndex=-1,markedColor=UNKNOWN,count=0;
-        for(int row=0;row<9;row++) for(int col=0;col<9;col++){
+        int[] board=new int[size*size];int markers=0,markedIndex=-1,markedColor=UNKNOWN,count=0;
+        for(int row=0;row<size;row++) for(int col=0;col<size;col++){
             int cx=Math.round(left+stepX*col),cy=Math.round(top+stepY*row);
             int[] votes=new int[4];
             for(int[] delta:OFFSETS) votes[classify(pixel(data,stride,pixelStride,
@@ -55,11 +63,11 @@ final class BoardRecognizer {
                     "column=" + (col + 1) + ", row=" + (row + 1) + ", votes(empty/black/white/unknown)="
                         + Arrays.toString(votes));
             }
-            board[row*9+col]=color;
+            board[row*size+col]=color;
             if(color!=EMPTY){
                 count++;
                 if(marked(data,stride,pixelStride,cx,cy,Math.min(stepX,stepY),color)){
-                    markers++;markedIndex=row*9+col;markedColor=color;
+                    markers++;markedIndex=row*size+col;markedColor=color;
                 }
             }
         }
@@ -68,10 +76,10 @@ final class BoardRecognizer {
     }
     static int inferTurn(Position previous,Position current){
         if(current.turn!=UNKNOWN)return current.turn;
-        if(previous==null)return UNKNOWN;
+        if(previous==null||previous.size!=current.size)return UNKNOWN;
         if(current.sameStones(previous))return previous.turn;
         int newBlack=0,newWhite=0;
-        for(int i=0;i<81;i++){
+        for(int i=0;i<current.stones.length;i++){
             if(previous.stones[i]==EMPTY&&current.stones[i]==BLACK)newBlack++;
             if(previous.stones[i]==EMPTY&&current.stones[i]==WHITE)newWhite++;
         }

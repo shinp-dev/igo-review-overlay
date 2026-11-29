@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 /**
  * Offline ARM64 KataGo. The APK contains an upstream compiled GTP executable
  * in nativeLibraryDir and a verified official g170 neural network in assets.
- * Java only communicates via GTP; KataGo owns the actual 9x9 search.
+ * Java only communicates via GTP; KataGo owns the actual board search.
  */
 final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     private static final String TAG = "NativeKataGo";
@@ -41,7 +41,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     private Process process;
     private OutputStreamWriter writer;
     private volatile boolean closed;
-    private int commandId;
+    private int commandId,startedSize;
 
     NativeGoAnalysisEngine(Context context, AppSettings settings) {
         this.context = context.getApplicationContext();
@@ -49,18 +49,18 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     }
 
     static String sgfFor(BoardRecognizer.Position position, int toPlay) {
-        if (position.stones.length != 81 ||
+        if ((position.size != 9 && position.size != 13) ||
                 (toPlay != BoardRecognizer.BLACK && toPlay != BoardRecognizer.WHITE))
-            throw new IllegalArgumentException("Invalid 9x9 position");
-        StringBuilder sgf = new StringBuilder("(;GM[1]FF[4]SZ[9]KM[7]RU[Chinese]PL[");
+            throw new IllegalArgumentException("Invalid board position");
+        StringBuilder sgf = new StringBuilder("(;GM[1]FF[4]SZ[").append(position.size).append("]KM[7]RU[Chinese]PL[");
         sgf.append(toPlay == BoardRecognizer.BLACK ? "B" : "W").append("]");
         for (int color : new int[]{BoardRecognizer.BLACK, BoardRecognizer.WHITE}) {
             sgf.append(color == BoardRecognizer.BLACK ? "AB" : "AW");
             int before = sgf.length();
-            for (int i = 0; i < 81; i++) {
+            for (int i = 0; i < position.stones.length; i++) {
                 if (position.stones[i] == color)
-                    sgf.append('[').append((char)('a' + i % 9))
-                        .append((char)('a' + i / 9)).append(']');
+                    sgf.append('[').append((char)('a' + i % position.size))
+                        .append((char)('a' + i / position.size)).append(']');
                 else if (position.stones[i] != BoardRecognizer.EMPTY
                         && position.stones[i] != BoardRecognizer.BLACK
                         && position.stones[i] != BoardRecognizer.WHITE)
@@ -74,8 +74,8 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     @Override public synchronized KataGoClient.Result analyze(
             BoardRecognizer.Position board, int toPlay) throws Exception {
         if (closed) throw new IllegalStateException("解析エンジンは終了済みです");
-        ensureStarted();
-        File position = new File(context.getNoBackupFilesDir(), "current-9x9.sgf");
+        ensureStarted(board.size);
+        File position = new File(context.getNoBackupFilesDir(), "current-position.sgf");
         Files.write(position.toPath(), sgfFor(board, toPlay).getBytes(StandardCharsets.UTF_8));
         command("loadsgf " + position.getAbsolutePath(), 12);
         command("kata-set-param maxVisits " + settings.visits(), 12);
@@ -84,11 +84,11 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         String result = command("kata-search_analyze " +
             (toPlay == BoardRecognizer.BLACK ? "B" : "W") +
             " 1 maxmoves " + settings.candidates() + " rootInfo true", 45);
-        return parseAnalysis(result, settings.candidates());
+        return parseAnalysis(result, settings.candidates(),board.size);
     }
 
-    private void ensureStarted() throws Exception {
-        if (process != null && process.isAlive()) return;
+    private void ensureStarted(int size) throws Exception {
+        if (process != null && process.isAlive() && startedSize==size) return;
         stopProcess();
         File root = new File(context.getNoBackupFilesDir(), "katago");
         if (!root.exists() && !root.mkdirs())
@@ -101,7 +101,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         String configured = configureSearchThreads(
             new String(configBytes, StandardCharsets.UTF_8), settings.searchThreads());
         Files.write(config.toPath(), configured.getBytes(StandardCharsets.UTF_8));
-        int modelChoice=settings.modelChoice();
+        int modelChoice=AppSettings.effectiveModelChoice(size,settings.modelChoice());
         if(modelChoice==0){
             network=installBundledModel(root, "model.bin.gz",
                 "katago/model.bin.gz.asset", NETWORK_SHA256);
@@ -143,9 +143,10 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         stderr.setDaemon(true);
         stderr.start();
         try {
-            command("boardsize 9", 90); // Model loading can be slow on first start.
+            command("boardsize "+size, 90); // Model loading can be slow on first start.
             command("kata-set-rules chinese", 12);
             command("komi 7", 12);
+            startedSize=size;
         } catch (Exception e) {
             stopProcess();
             throw e;
@@ -252,6 +253,9 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     }
 
     static KataGoClient.Result parseAnalysis(String response, int count) {
+        return parseAnalysis(response,count,9);
+    }
+    static KataGoClient.Result parseAnalysis(String response,int count,int size){
         // KataGo emits one or more 'info move ...' sections. Later updates
         // replace earlier sections for the same move. 'pass' has no grid label.
         Matcher segments = INFO.matcher(response);
@@ -263,7 +267,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
                 i + 1 < ranges.size() ? ranges.get(i + 1)[0] : response.length());
             String[] tokens = chunk.trim().split("\\s+");
             if (tokens.length == 0) continue;
-            int index = KataGoClient.parseCoordinate(tokens[0]);
+            int index = KataGoClient.parseCoordinate(tokens[0],size);
             if (index < 0) continue;
             int visits = (int) number(chunk, "visits", 0);
             double winrate = number(chunk, "winrate", Double.NaN);

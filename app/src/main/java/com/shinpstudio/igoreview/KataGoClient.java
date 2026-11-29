@@ -32,10 +32,10 @@ final class KataGoClient {
         if(!endpoint.startsWith("http://")&&!endpoint.startsWith("https://"))
             throw new IllegalArgumentException("解析サーバーのURLが不正です");
         JSONObject request=new JSONObject();JSONArray board=new JSONArray();
-        for(int r=0;r<9;r++){
+        for(int r=0;r<p.size;r++){
             StringBuilder line=new StringBuilder();
-            for(int c=0;c<9;c++){
-                int stone=p.stones[r*9+c];
+            for(int c=0;c<p.size;c++){
+                int stone=p.stones[r*p.size+c];
                 line.append(stone==BoardRecognizer.BLACK?'B':stone==BoardRecognizer.WHITE?'W':'.');
             }
             board.put(line.toString());
@@ -62,7 +62,7 @@ final class KataGoClient {
             JSONArray items=result.getJSONArray("candidates");
             for(int i=0;i<items.length();i++){
                 JSONObject item=items.getJSONObject(i);
-                int index=parseCoordinate(item.getString("move"));
+                int index=parseCoordinate(item.getString("move"),p.size);
                 if(index<0||p.stones[index]!=BoardRecognizer.EMPTY)continue;
                 moves.add(new Candidate(index,item.optInt("visits",0),
                     item.optDouble("winrate",.5),item.optDouble("scoreLead",0)));
@@ -72,10 +72,13 @@ final class KataGoClient {
         }finally{conn.disconnect();}
     }
     static int parseCoordinate(String s){
-        if(s==null||s.length()<2)return -1;
-        int col="ABCDEFGHJ".indexOf(Character.toUpperCase(s.charAt(0)));
+        return parseCoordinate(s,9);
+    }
+    static int parseCoordinate(String s,int size){
+        if((size!=9&&size!=13)||s==null||s.length()<2)return -1;
+        int col="ABCDEFGHJKLMN".indexOf(Character.toUpperCase(s.charAt(0)));
         int row;
         try{row=Integer.parseInt(s.substring(1));}catch(NumberFormatException e){return -1;}
-        return col<0||row<1||row>9?-1:(9-row)*9+col;
+        return col<0||col>=size||row<1||row>size?-1:(size-row)*size+col;
     }
 }

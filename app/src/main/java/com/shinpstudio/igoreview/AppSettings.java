@@ -12,6 +12,9 @@ final class AppSettings {
     static int normalizeSearchThreads(int value){return value==4||value==6?value:2;}
     int searchThreads(){return normalizeSearchThreads(p.getInt("search_threads",2));}
     void setSearchThreads(int value){p.edit().putInt("search_threads",normalizeSearchThreads(value)).apply();}
+    int boardSize(){return p.getInt("board_size",9)==13?13:9;}
+    void setBoardSize(int size){p.edit().putInt("board_size",size==13?13:9).apply();}
+    static int effectiveModelChoice(int size,int choice){return size==13&&choice==1?0:choice;}
     // 0=small bundled network, 1=dedicated 9x9 bundled network, 2=user-imported network.
     int modelChoice(){
         int choice=p.getInt("model_choice",customModelHash().isEmpty()?0:2);
@@ -51,16 +54,18 @@ final class AppSettings {
          .putInt("metric",metric).putInt("opacity",opacity).putBoolean("auto",auto).apply();
     }
     Rect grid(int w,int h){
-        if(!p.contains("gl")){
+        String suffix=boardSize()==13?"13":"";
+        if(!p.contains("gl"+suffix)){
             int d=Math.round(w*.875f),l=(w-d)/2,t=Math.round(h*.237f);
             return new Rect(l,t,l+d,t+d);
         }
-        return new Rect(Math.round(p.getFloat("gl",0)*w),Math.round(p.getFloat("gt",0)*h),
-            Math.round(p.getFloat("gr",1)*w),Math.round(p.getFloat("gb",1)*h));
+        return new Rect(Math.round(p.getFloat("gl"+suffix,0)*w),Math.round(p.getFloat("gt"+suffix,0)*h),
+            Math.round(p.getFloat("gr"+suffix,1)*w),Math.round(p.getFloat("gb"+suffix,1)*h));
     }
     void saveGrid(Rect r,int w,int h){
-        p.edit().putFloat("gl",(float)r.left/w).putFloat("gt",(float)r.top/h)
-          .putFloat("gr",(float)r.right/w).putFloat("gb",(float)r.bottom/h).apply();
+        String suffix=boardSize()==13?"13":"";
+        p.edit().putFloat("gl"+suffix,(float)r.left/w).putFloat("gt"+suffix,(float)r.top/h)
+          .putFloat("gr"+suffix,(float)r.right/w).putFloat("gb"+suffix,(float)r.bottom/h).apply();
     }
-    void resetGrid(){p.edit().remove("gl").remove("gt").remove("gr").remove("gb").apply();}
+    void resetGrid(){String suffix=boardSize()==13?"13":"";p.edit().remove("gl"+suffix).remove("gt"+suffix).remove("gr"+suffix).remove("gb"+suffix).apply();}
 }

@@ -69,7 +69,7 @@ public final class ReviewOverlayService extends Service {
     private ImageReader reader;
     private HandlerThread captureThread;
     private Handler captureHandler;
-    private int screenWidth,screenHeight;
+    private int screenWidth,screenHeight,boardSize;
     private TextView toggleZone;
     private View upperHandle,lowerHandle;
     private WindowManager.LayoutParams toggleParams;
@@ -102,6 +102,7 @@ public final class ReviewOverlayService extends Service {
         if(consent==null){stopSelf();return START_NOT_STICKY;}
         try{
             settings=new AppSettings(this);
+            boardSize=settings.boardSize();
             analysisEngine=new NativeGoAnalysisEngine(this,settings);
             startForeground(1,notification());
             startCapture(consent);
@@ -116,11 +117,11 @@ public final class ReviewOverlayService extends Service {
 
     private Notification notification(){
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"9路盤面解析",NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,"囲碁盤面解析",NotificationManager.IMPORTANCE_LOW));
         PendingIntent stop=PendingIntent.getService(this,0,new Intent(this,ReviewOverlayService.class)
             .setAction(ACTION_STOP),PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL)
-            .setContentTitle("囲碁9路 解析オーバーレイ")
+            .setContentTitle("囲碁"+boardSize+"路 解析オーバーレイ")
             .setContentText("画面共有中。終了は通知から操作できます")
             .setSmallIcon(android.R.drawable.ic_menu_search).setOngoing(true)
             .addAction(new Notification.Action.Builder(null,"終了",stop).build()).build();
@@ -183,7 +184,7 @@ public final class ReviewOverlayService extends Service {
         panel.setPadding(dp(8),dp(5),dp(8),dp(5));
         panel.setBackground(round(0xee233749,dp(10)));
         status=new TextView(overlayContext);
-        status.setText("9路の盤面を読み取り中…");status.setTextColor(Color.WHITE);
+        status.setText(boardSize+"路の盤面を読み取り中…");status.setTextColor(Color.WHITE);
         status.setTextSize(12);status.setGravity(Gravity.CENTER);
         panel.addView(status);
         LinearLayout row=new LinearLayout(overlayContext);
@@ -312,7 +313,7 @@ public final class ReviewOverlayService extends Service {
         if(toggleZone==null)return;
         // Keep the ENTIRE bar above the stone silhouettes (roughly half a cell
         // above the top intersection), even when the user moves the board frame.
-        float cell=Math.min(frame.width(),frame.height())/8f;
+        float cell=Math.min(frame.width(),frame.height())/(float)(boardSize-1);
         int stoneTop=frame.top-Math.round(cell*.50f);
         int barBottom=stoneTop-dp(4);
         if(barBottom<toggleParams.height){
@@ -341,7 +342,7 @@ public final class ReviewOverlayService extends Service {
             if(now-lastSample<TICK_MS)return;
             lastSample=now;
             try{
-                BoardRecognizer.Position p=BoardRecognizer.read(image,snapshot);
+                BoardRecognizer.Position p=BoardRecognizer.read(image,snapshot,boardSize);
                 ui.post(()->{if(snapshot==captureFrame)received(p);});
             }catch(BoardRecognizer.RecognitionException e){
                 String detail="image="+image.getWidth()+"x"+image.getHeight()
@@ -387,7 +388,7 @@ public final class ReviewOverlayService extends Service {
         BoardRecognizer.Position next=new BoardRecognizer.Position(p.stones,p.last,turn);
         if(next.same(stable))return;
         stable=next;
-        Log.d(TAG,"Board recognized: last="+(p.last<0?"none":(p.last%9+1)+","+(p.last/9+1))
+        Log.d(TAG,"Board recognized: last="+(p.last<0?"none":(p.last%p.size+1)+","+(p.last/p.size+1))
             +", turn="+(turn==BoardRecognizer.BLACK?"black":"white"));
         if(settings.auto()&&shown)analyze(next);
         else {
@@ -482,11 +483,12 @@ public final class ReviewOverlayService extends Service {
             canvas.restore();
             if(!shown||result==null||evaluated==null)return;
             canvas.save();canvas.translate(-origin[0],-origin[1]);
-            float sx=frame.width()/8f,sy=frame.height()/8f;
+            float sx=frame.width()/(float)(boardSize-1),sy=frame.height()/(float)(boardSize-1);
             int max=Math.min(settings.candidates(),result.moves.size());
             for(int i=0;i<max;i++){
                 KataGoClient.Candidate move=result.moves.get(i);
-                int row=move.index/9,col=move.index%9;
+                if(move.index<0||move.index>=evaluated.stones.length||evaluated.stones[move.index]!=BoardRecognizer.EMPTY)continue;
+                int row=move.index/evaluated.size,col=move.index%evaluated.size;
                 float cx=frame.left+col*sx,cy=frame.top+row*sy;
                 // Keep markers INSIDE the recognizer's 0.325-grid sampling annulus.
                 // Otherwise MediaProjection may re-read our overlay as stones.
@@ -518,7 +520,7 @@ public final class ReviewOverlayService extends Service {
         }
 
         // Keep large user-selected text within the marker, avoiding the
-        // 9x9 screenshot recognizer's sampling annulus outside the marker.
+        // screenshot recognizer's sampling annulus outside the marker.
         private void drawFittedText(Canvas canvas,String label,float x,float y,
                 float requestedSize,float markerRadius){
             paint.setTextSize(requestedSize);

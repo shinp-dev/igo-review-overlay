@@ -52,6 +52,28 @@ public class BoardRecognizerTest {
         assertEquals("column=1, row=1, votes(empty/black/white/unknown)=[0, 0, 0, 8]", error.detail);
     }
 
+    @Test public void readsThirteenWithSmallerCellsAndInfersTurn() {
+        int size=13,cell=22,span=12*cell;
+        int[] points=new int[size*size];points[0]=BLACK;points[168]=WHITE;points[84]=BLACK;
+        ByteBuffer image=ByteBuffer.allocate(STRIDE*HEIGHT);
+        for(int y=0;y<HEIGHT;y++)for(int x=0;x<WIDTH;x++){
+            int dx=x-LEFT,dy=y-TOP;
+            int color=0xffe5bf;
+            if(dx>=0&&dx<=span&&dy>=0&&dy<=span&&(dx%cell==0||dy%cell==0))color=0x493323;
+            for(int i:new int[]{0,84,168}){
+                double radius=Math.hypot(dx-(i%size)*cell,dy-(i/size)*cell);
+                if(radius<=cell*.46)color=points[i]==BLACK?0:0xfdfdfd;
+                if(i==168&&Math.abs(radius-cell*.24)<=1.25)color=0;
+            }
+            putRgb(image,x,y,color);
+        }
+        BoardRecognizer.Position p=BoardRecognizer.read(image,STRIDE,4,WIDTH,HEIGHT,LEFT,TOP,LEFT+span,TOP+span,13);
+        assertEquals(13,p.size);assertArrayEquals(points,p.stones);assertEquals(168,p.last);assertEquals(BLACK,p.turn);
+        int[] previous=points.clone();previous[168]=0;
+        assertEquals(BLACK,BoardRecognizer.inferTurn(new BoardRecognizer.Position(previous,84,WHITE),new BoardRecognizer.Position(points,-1,BoardRecognizer.UNKNOWN)));
+        assertEquals(BoardRecognizer.UNKNOWN,BoardRecognizer.inferTurn(new BoardRecognizer.Position(new int[81],-1,BLACK),new BoardRecognizer.Position(points,-1,BoardRecognizer.UNKNOWN)));
+    }
+
     private static BoardRecognizer.Position read(ByteBuffer image) {
         return BoardRecognizer.read(image, STRIDE, 4, WIDTH, HEIGHT,
             LEFT, TOP, LEFT + GRID_SPAN, TOP + GRID_SPAN);
