@@ -74,6 +74,42 @@ public class BoardRecognizerTest {
         assertEquals(BoardRecognizer.UNKNOWN,BoardRecognizer.inferTurn(new BoardRecognizer.Position(new int[81],-1,BLACK),new BoardRecognizer.Position(points,-1,BoardRecognizer.UNKNOWN)));
     }
 
+    @Test public void ignoresJosekiCaptionOverBottomRowOnNineAndThirteen() {
+        for (int size : new int[]{9,13}) {
+            int cell = size == 9 ? 34 : 22;
+            int span = (size - 1) * cell;
+            int row = size - 1, black = row * size + 1, white = row * size + size - 1;
+            for (int last : new int[]{black, white}) {
+                int[] expected = new int[size * size];
+                expected[black] = BLACK;
+                expected[white] = WHITE;
+                ByteBuffer image = ByteBuffer.allocate(STRIDE * HEIGHT);
+                for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
+                    int dx = x - LEFT, dy = y - TOP;
+                    int color = 0xffe5bf;
+                    if (dx >= 0 && dx <= span && dy >= 0 && dy <= span &&
+                        (dx % cell == 0 || dy % cell == 0)) color = 0x493323;
+                    for (int point : new int[]{black,white}) {
+                        double radius = Math.hypot(dx - (point % size) * cell, dy - span);
+                        if (radius <= cell * .46) color = point == black ? 0 : 0xfdfdfd;
+                        if (point == last && Math.abs(radius - cell * .24) <= 1.25)
+                            color = point == black ? 0xfdfdfd : 0;
+                    }
+                    // Simulate dark text and a bright background below the intersection.
+                    if (dy >= span + Math.round(cell * .12f) &&
+                        dy <= span + Math.round(cell * .36f))
+                        color = x % 4 < 2 ? 0x101010 : 0xfefefe;
+                    putRgb(image, x, y, color);
+                }
+                BoardRecognizer.Position position = BoardRecognizer.read(image, STRIDE, 4,
+                    WIDTH, HEIGHT, LEFT, TOP, LEFT + span, TOP + span, size);
+                assertArrayEquals(expected, position.stones);
+                assertEquals(last, position.last);
+                assertEquals(last == black ? WHITE : BLACK, position.turn);
+            }
+        }
+    }
+
     private static BoardRecognizer.Position read(ByteBuffer image) {
         return BoardRecognizer.read(image, STRIDE, 4, WIDTH, HEIGHT,
             LEFT, TOP, LEFT + GRID_SPAN, TOP + GRID_SPAN);

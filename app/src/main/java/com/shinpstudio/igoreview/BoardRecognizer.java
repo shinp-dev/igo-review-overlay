@@ -13,6 +13,12 @@ final class BoardRecognizer {
         {30,13}, {30,-13}, {-30,13}, {-30,-13},
         {13,30}, {13,-30}, {-13,30}, {-13,-30}
     };
+    // The joseki caption can overlap the lower half of the last row.
+    // Use only the upper inner core, inside the 24% last-move ring.
+    private static final int[][] BOTTOM_OFFSETS = {
+        {8,-8}, {-8,-8}, {13,-8}, {-13,-8},
+        {8,-13}, {-8,-13}, {11,-11}, {-11,-11}
+    };
     static final class RecognitionException extends IllegalArgumentException {
         final String detail;
 
@@ -55,7 +61,8 @@ final class BoardRecognizer {
         for(int row=0;row<size;row++) for(int col=0;col<size;col++){
             int cx=Math.round(left+stepX*col),cy=Math.round(top+stepY*row);
             int[] votes=new int[4];
-            for(int[] delta:OFFSETS) votes[classify(pixel(data,stride,pixelStride,
+            boolean bottomRow = row == size - 1;
+            for(int[] delta:bottomRow ? BOTTOM_OFFSETS : OFFSETS) votes[classify(pixel(data,stride,pixelStride,
                 cx+Math.round(stepX*delta[0]/100f),cy+Math.round(stepY*delta[1]/100f)))]++;
             int color=votes[BLACK]>=6?BLACK:votes[WHITE]>=6?WHITE:votes[EMPTY]>=6?EMPTY:UNKNOWN;
             if (color == UNKNOWN) {
@@ -66,7 +73,7 @@ final class BoardRecognizer {
             board[row*size+col]=color;
             if(color!=EMPTY){
                 count++;
-                if(marked(data,stride,pixelStride,cx,cy,Math.min(stepX,stepY),color)){
+                if(marked(data,stride,pixelStride,cx,cy,Math.min(stepX,stepY),color,bottomRow)){
                     markers++;markedIndex=row*size+col;markedColor=color;
                 }
             }
@@ -87,9 +94,10 @@ final class BoardRecognizer {
         if(newWhite==1&&newBlack==0)return BLACK;
         return UNKNOWN;
     }
-    private static boolean marked(ByteBuffer data,int stride,int ps,int cx,int cy,float size,int color){
+    private static boolean marked(ByteBuffer data,int stride,int ps,int cx,int cy,float size,int color,boolean bottomRow){
         int opposite=0;
-        for(int i=0;i<16;i++){
+        // Ignore the lower half of the marker too; caption glyphs can mimic it.
+        for(int i=bottomRow?9:0;i<16;i++){
             double angle=Math.PI*2*i/16;
             int x=cx+Math.round((float)Math.cos(angle)*size*.24f);
             int y=cy+Math.round((float)Math.sin(angle)*size*.24f);
@@ -98,7 +106,7 @@ final class BoardRecognizer {
             if((color==WHITE&&Math.max(r,Math.max(g,b))<110)
                 ||(color==BLACK&&Math.min(r,Math.min(g,b))>165))opposite++;
         }
-        return opposite>=8;
+        return opposite >= (bottomRow ? 5 : 8);
     }
     private static int classify(int rgb){
         int r=(rgb>>16)&255,g=(rgb>>8)&255,b=rgb&255;
