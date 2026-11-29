@@ -36,7 +36,9 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -149,6 +151,8 @@ public final class ReviewOverlayService extends Service {
         Log.i(TAG,"Screen capture started: "+screenWidth+"x"+screenHeight+", frame="+frame.toShortString());
     }
 
+    private static final int POSITION_SLOTS=5;
+
     private void buildWindows(){
         shown=settings.show();
         drawing=new BoardDraw(overlayContext);
@@ -186,7 +190,15 @@ public final class ReviewOverlayService extends Service {
         status=new TextView(overlayContext);
         status.setText(boardSize+"路の盤面を読み取り中…");status.setTextColor(Color.WHITE);
         status.setTextSize(12);status.setGravity(Gravity.CENTER);
-        panel.addView(status);
+        LinearLayout header=new LinearLayout(overlayContext);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(status,new LinearLayout.LayoutParams(0,-2,1f));
+        Button positions=new Button(overlayContext);
+        positions.setAllCaps(false);positions.setText("盤面位置");positions.setTextSize(11);
+        positions.setMinWidth(0);positions.setMinimumWidth(0);
+        positions.setOnClickListener(v->showPositionMenu(v));
+        header.addView(positions,new LinearLayout.LayoutParams(-2,-2));
+        panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout row=new LinearLayout(overlayContext);
         row.setGravity(Gravity.CENTER);
         panel.addView(row);
@@ -242,6 +254,96 @@ public final class ReviewOverlayService extends Service {
         panelParams.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;
         panelParams.y=Math.min(Math.round(screenHeight*.83f),screenHeight-dp(95));
         add(panel,panelParams);
+    }
+
+
+    // Named local slots are independent of the last-used frame.
+    private android.content.SharedPreferences positionPreferences() {
+        return getSharedPreferences("board-position-presets", MODE_PRIVATE);
+    }
+
+    private String positionKey(int slot) {
+        return "go_" + boardSize + "_" + slot;
+    }
+
+    private boolean validPosition(Rect r) {
+        if (r.left < 0 || r.top < 0 || r.right > screenWidth || r.bottom > screenHeight
+                || r.width() < dp(240) || r.height() < dp(240)) return false;
+        return true;
+    }
+
+    private Rect readPosition(int slot) {
+        String value = positionPreferences().getString(positionKey(slot), "");
+        String[] parts = value.split(",");
+        if (parts.length != 4) return null;
+        try {
+            float[] coords = new float[4];
+            for (int i = 0; i < 4; i++) {
+                coords[i] = Float.parseFloat(parts[i]);
+                if (!Float.isFinite(coords[i]) || coords[i] < 0 || coords[i] > 1) return null;
+            }
+            Rect r = new Rect(Math.round(coords[0] * screenWidth), Math.round(coords[1] * screenHeight),
+                    Math.round(coords[2] * screenWidth), Math.round(coords[3] * screenHeight));
+            return validPosition(r) ? r : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private void writePosition(int slot, Rect r) {
+        String value = (r.left / (float) screenWidth) + "," + (r.top / (float) screenHeight)
+                + "," + (r.right / (float) screenWidth) + "," + (r.bottom / (float) screenHeight);
+        positionPreferences().edit().putString(positionKey(slot), value).apply();
+    }
+
+    private void showPositionMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(overlayContext, anchor);
+        android.view.SubMenu saves = popup.getMenu().addSubMenu("現在の枠を保存");
+        for (int i = 1; i <= POSITION_SLOTS; i++) {
+            boolean exists = readPosition(i) != null;
+            popup.getMenu().add(0, i, i, "位置 " + i + (exists ? " を呼び出す" : "（未保存）"))
+                    .setEnabled(exists);
+            boolean occupied = positionPreferences().contains(positionKey(i));
+            saves.add(0, 100 + i, i, "位置 " + i + (occupied ? " に上書き保存" : " に保存"));
+        }
+        popup.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (id >= 101 && id <= 100 + POSITION_SLOTS) {
+                if (!validPosition(frame)) {
+                    Toast.makeText(this, "盤面枠を調整してから保存してください", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                int slot = id - 100;
+                writePosition(slot, frame);
+                settings.saveGrid(frame,screenWidth,screenHeight);
+                Toast.makeText(this, "位置 " + slot + " を保存しました", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            if (id >= 1 && id <= POSITION_SLOTS) {
+                Rect r = readPosition(id);
+                if (r == null) return true;
+                applyPosition(r);
+                Toast.makeText(this, "位置 " + id + " を呼び出しました", Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
+        popup.show();
+    }
+
+    private void applyPosition(Rect r) {
+        captureFrame=null;
+        frame.set(r);
+        WindowManager.LayoutParams upper=(WindowManager.LayoutParams)upperHandle.getLayoutParams();
+        WindowManager.LayoutParams lower=(WindowManager.LayoutParams)lowerHandle.getLayoutParams();
+        moveHandle(upper,true);manager.updateViewLayout(upperHandle,upper);
+        moveHandle(lower,false);manager.updateViewLayout(lowerHandle,lower);
+        positionToggle();
+        clearPosition();
+        misses=0;
+        settings.saveGrid(frame,screenWidth,screenHeight);
+        message(adjusting?"調整完了を押すと認識を再開します":"盤面を読み取り中…");
+        if(!adjusting)captureFrame=new Rect(frame);
     }
 
     private LinearLayout.LayoutParams buttonWidth(){
