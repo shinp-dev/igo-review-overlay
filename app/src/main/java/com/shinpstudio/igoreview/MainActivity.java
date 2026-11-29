@@ -19,7 +19,7 @@ public final class MainActivity extends Activity {
     private AppSettings settings;
     private Spinner visits,candidates,metric,model,power,boardSize,policy,backend;
     private SeekBar opacity,fontSize;
-    private CheckBox autoRefresh,cacheResults;
+    private Switch autoRefresh,cacheResults;
     private TextView modelStatus;
     private Button importModelButton;
 
@@ -29,15 +29,17 @@ public final class MainActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20),dp(42),dp(20),dp(32));
-        root.setBackgroundColor(0xfff4f8fb);
+        root.setPadding(dp(16),dp(16),dp(16),dp(16));
+        root.setBackgroundColor(0xfff6f1e8);
         scroll.addView(root);
         TextView heading=new TextView(this);
-        heading.setText("囲碁クエスト 9路・13路解析");heading.setTextSize(24);heading.setTextColor(0xff12435e);
+        heading.setText("囲碁レビュー");heading.setTextSize(26);heading.setTextColor(0xff32291c);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        heading.setAccessibilityHeading(true);
         root.addView(heading);
         note(root,"終局後の振り返り用。囲碁クエストに重ねてKataGoの候補手を一手ずつ表示します。");
+        section(root,"基本設定");
         boardSize=spinner(root,"盤面サイズ",new String[]{"9路（9×9）","13路（13×13）"},settings.boardSize()==13?1:0);
-        section(root,"端末内KataGo");
+        section(root,"AIモデル・端末設定");
         note(root,"KataGo CPUエンジン、軽量モデル、9路専用モデルをAPKに同梱。PC・通信は不要です。13路で9路専用モデルを選んだ場合は軽量モデルに切り替えます。9路専用モデルは棋力重視ですが、処理時間・発熱・メモリ使用量が増える可能性があります。");
         model=spinner(root,"使用するAIモデル",modelOptions(),settings.modelChoice());
         modelStatus=new TextView(this);
@@ -68,7 +70,7 @@ public final class MainActivity extends Activity {
             :"GPU版は未同梱です。OpenCL版ARM64実行ファイルが同梱されたビルドで選択できます。");
         policy=spinner(root,"探索方針",new String[]{"標準（KataGo標準）","バランス（試験設定）","目数重視（試験設定）"},settings.policy());
         note(root,"表示評価値だけでなく探索の勝敗・目数の重みを変更します。目数重視は黒白共通です。");
-        cacheResults=new CheckBox(this);
+        cacheResults=new Switch(this);
         cacheResults.setText("解析済み局面を再利用");cacheResults.setChecked(settings.cacheResults());root.addView(cacheResults);
         power=spinner(root,"オーバーヒート設定（探索スレッド数）",
             new String[]{"通常：2スレッド","高負荷：4スレッド","最大負荷：6スレッド"},
@@ -77,10 +79,10 @@ public final class MainActivity extends Activity {
         visits=spinner(root,"探索回数",new String[]{"軽量 50","軽量 100","標準 200","標準 300","高精度 500","高精度 750","高精度 1000"},visitIndex());
         candidates=spinner(root,"候補手の数",new String[]{"1手","2手","3手","4手","5手"},settings.candidates()-1);
         metric=spinner(root,"表示する評価値",new String[]{"勝率","目数差","勝率＋目数差"},settings.metric());
-        autoRefresh=new CheckBox(this);
+        autoRefresh=new Switch(this);
         autoRefresh.setText("局面変更時に自動更新");autoRefresh.setChecked(settings.auto());
         root.addView(autoRefresh);
-        section(root,"オーバーレイ");
+        section(root,"表示・盤面位置");
         TextView opacityText=new TextView(this);
         root.addView(opacityText);
         opacity=new SeekBar(this);
@@ -114,8 +116,8 @@ public final class MainActivity extends Activity {
             settings.resetGrid();Toast.makeText(this,"次回開始時に枠を初期化します",Toast.LENGTH_SHORT).show();
         });
         note(root,"開始後、「枠調整」で左上・右下のハンドルを選択した路数の盤面の外周交点に合わせ、「調整完了」を押してください。盤面上の緑バーで評価値をオン／オフできます。");
-        button(root,"設定を保存",this::save);
-        button(root,"盤面解析を開始",()->{
+        Button saveButton=button(root,"設定を保存",this::save);
+        Button startButton=button(root,"盤面解析を開始",()->{
             save();
             if(!Settings.canDrawOverlays(this)){
                 startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -126,7 +128,39 @@ public final class MainActivity extends Activity {
             startActivityForResult(mgr.createScreenCaptureIntent(
                 MediaProjectionConfig.createConfigForDefaultDisplay()),CAPTURE_REQUEST);
         });
-        setContentView(scroll);
+        root.removeView(saveButton);root.removeView(startButton);
+        groupCards(root);
+        LinearLayout footer=new LinearLayout(this);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        footer.setPadding(dp(16),dp(8),dp(16),dp(12));
+        footer.setBackgroundColor(Color.WHITE);
+        footer.setElevation(dp(3));
+        footer.addView(saveButton,full());
+        footer.addView(startButton,full());
+        styleButton(saveButton,false);styleButton(startButton,true);
+        LinearLayout page=new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(0xfff6f1e8);
+        scroll.setFillViewport(true);
+        page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        page.addView(footer,full());
+        getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        getWindow().getInsetsController().setSystemBarsAppearance(
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        page.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets b=insets.getInsets(android.view.WindowInsets.Type.systemBars()|
+                android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(b.left,b.top,b.right,0);
+            footer.setPadding(dp(16),dp(8),dp(16),dp(12)+b.bottom);
+            return insets;
+        });
+        setContentView(page);
+        page.requestApplyInsets();
     }
     private void refreshModelStatus(){
         if(modelStatus==null)return;
@@ -204,23 +238,58 @@ public final class MainActivity extends Activity {
     private int visitIndex(){for(int i=0;i<visitValues.length;i++)if(visitValues[i]==settings.visits())return i;return 2;}
     private Spinner spinner(LinearLayout root,String title,String[] choices,int index){
         TextView label=new TextView(this);
-        label.setText(title);label.setPadding(0,dp(9),0,0);root.addView(label);
+        label.setText(title);label.setTextColor(0xff32291c);label.setTypeface(null,android.graphics.Typeface.BOLD);label.setPadding(0,dp(10),0,dp(3));root.addView(label);
         Spinner spin=new Spinner(this);
         spin.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,choices));
         spin.setSelection(Math.max(0,Math.min(choices.length-1,index)));
-        root.addView(spin,full());return spin;
+        spin.setMinimumHeight(dp(48));root.addView(spin,full());return spin;
     }
     private void section(LinearLayout root,String t){
-        TextView v=new TextView(this);v.setText(t);v.setTextSize(17);v.setTextColor(0xff20597a);
-        v.setPadding(0,dp(18),0,dp(6));root.addView(v);
+        TextView v=new TextView(this);v.setText(t);v.setTextSize(19);v.setTextColor(0xff6c451b);v.setTypeface(null,android.graphics.Typeface.BOLD);v.setAccessibilityHeading(true);v.setTag("section");
+        v.setPadding(0,0,0,dp(6));root.addView(v);
     }
     private void note(LinearLayout root,String t){
         TextView v=new TextView(this);v.setText(t);v.setTextSize(13);v.setTextColor(Color.DKGRAY);
         v.setPadding(0,dp(7),0,dp(9));root.addView(v);
     }
-    private void button(LinearLayout root,String t,Runnable fn){
+    private Button button(LinearLayout root,String t,Runnable fn){
         Button v=new Button(this);v.setAllCaps(false);v.setText(t);v.setOnClickListener(w->fn.run());
-        root.addView(v,full());
+        root.addView(v,full());return v;
+    }
+    private android.graphics.drawable.GradientDrawable surface(int color,int radius){
+        android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);d.setCornerRadius(dp(radius));return d;
+    }
+    private void styleButton(Button b,boolean primary){
+        int accent=0xff78501f;
+        b.setAllCaps(false);b.setMinHeight(dp(48));b.setStateListAnimator(null);b.setBackgroundTintList(null);
+        b.setTextColor(primary?Color.WHITE:accent);
+        b.setTypeface(null,android.graphics.Typeface.BOLD);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x3378501f),
+            surface(primary?accent:0xfff5ead9,12),null));
+        b.setPadding(dp(12),dp(10),dp(12),dp(10));
+        if(b.getLayoutParams() instanceof LinearLayout.LayoutParams){
+            ((LinearLayout.LayoutParams)b.getLayoutParams()).topMargin=dp(8);
+        }
+    }
+    private void groupCards(LinearLayout root){
+        java.util.ArrayList<android.view.View> views=new java.util.ArrayList<>();
+        while(root.getChildCount()>0){android.view.View v=root.getChildAt(0);root.removeViewAt(0);views.add(v);}
+        LinearLayout card=null;
+        for(android.view.View v:views){
+            if(card==null||"section".equals(v.getTag())){
+                card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(surface(Color.WHITE,18));
+                card.setPadding(dp(16),dp(16),dp(16),dp(16));
+                LinearLayout.LayoutParams p=full();p.bottomMargin=dp(12);root.addView(card,p);
+            }
+            card.addView(v,full());
+            if(v instanceof Button && !(v instanceof android.widget.CompoundButton))styleButton((Button)v,false);
+            if(v instanceof android.widget.CompoundButton){
+                ((android.widget.CompoundButton)v).setMinHeight(dp(48));
+            }
+        }
     }
     private LinearLayout.LayoutParams full(){
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
