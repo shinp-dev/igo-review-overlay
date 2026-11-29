@@ -147,11 +147,6 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        getWindow().getInsetsController().setSystemBarsAppearance(
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
-            android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         page.setOnApplyWindowInsetsListener((v,insets)->{
             android.graphics.Insets b=insets.getInsets(android.view.WindowInsets.Type.systemBars()|
                 android.view.WindowInsets.Type.displayCutout());
@@ -160,6 +155,12 @@ public final class MainActivity extends Activity {
             return insets;
         });
         setContentView(page);
+        android.view.WindowInsetsController controller=getWindow().getInsetsController();
+        if(controller!=null){
+            int light=android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS |
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            controller.setSystemBarsAppearance(light,light);
+        }
         page.requestApplyInsets();
     }
     private void refreshModelStatus(){
