@@ -15,11 +15,11 @@ import android.graphics.Color;
 public final class MainActivity extends Activity {
     private static final int CAPTURE_REQUEST=1001;
     private static final int MODEL_REQUEST=1002;
-    private final int[] visitValues={50,100,200,500,1000};
+    private final int[] visitValues={50,100,200,300,500,750,1000};
     private AppSettings settings;
-    private Spinner visits,candidates,metric,model,power,boardSize;
+    private Spinner visits,candidates,metric,model,power,boardSize,policy,backend;
     private SeekBar opacity,fontSize;
-    private CheckBox autoRefresh;
+    private CheckBox autoRefresh,cacheResults;
     private TextView modelStatus;
     private Button importModelButton;
 
@@ -60,11 +60,21 @@ public final class MainActivity extends Activity {
             refreshModelPicker();
         });
         section(root,"解析設定");
+        boolean gpuAvailable=NativeGoAnalysisEngine.hasGpuBinary(this);
+        backend=spinner(root,"推論バックエンド",gpuAvailable
+            ?new String[]{"CPU (Eigen)","GPU (OpenCL・試験版)"}
+            :new String[]{"CPU (Eigen)"},gpuAvailable&&settings.preferGpu()?1:0);
+        note(root,gpuAvailable?"GPUは試験版です。初回チューニングに時間がかかる場合があります。GPU起動失敗時はCPUに切り替えてください。"
+            :"GPU版は未同梱です。OpenCL版ARM64実行ファイルが同梱されたビルドで選択できます。");
+        policy=spinner(root,"探索方針",new String[]{"標準（KataGo標準）","バランス（試験設定）","目数重視（試験設定）"},settings.policy());
+        note(root,"表示評価値だけでなく探索の勝敗・目数の重みを変更します。目数重視は黒白共通です。");
+        cacheResults=new CheckBox(this);
+        cacheResults.setText("解析済み局面を再利用");cacheResults.setChecked(settings.cacheResults());root.addView(cacheResults);
         power=spinner(root,"オーバーヒート設定（探索スレッド数）",
             new String[]{"通常：2スレッド","高負荷：4スレッド","最大負荷：6スレッド"},
             settings.searchThreads()==6?2:settings.searchThreads()==4?1:0);
         note(root,"高負荷・最大負荷は速度向上を保証しません。熱・電池消費が増える可能性があります。設定は次回の解析開始時に反映されます。");
-        visits=spinner(root,"探索回数",new String[]{"軽量 50","軽量 100","標準 200","高精度 500","高精度 1000"},visitIndex());
+        visits=spinner(root,"探索回数",new String[]{"軽量 50","軽量 100","標準 200","標準 300","高精度 500","高精度 750","高精度 1000"},visitIndex());
         candidates=spinner(root,"候補手の数",new String[]{"1手","2手","3手","4手","5手"},settings.candidates()-1);
         metric=spinner(root,"表示する評価値",new String[]{"勝率","目数差","勝率＋目数差"},settings.metric());
         autoRefresh=new CheckBox(this);
@@ -169,6 +179,9 @@ public final class MainActivity extends Activity {
         settings.save("", "",visitValues[visits.getSelectedItemPosition()],
             candidates.getSelectedItemPosition()+1,metric.getSelectedItemPosition(),
             opacity.getProgress()+20,autoRefresh.isChecked());
+        settings.setPolicy(policy.getSelectedItemPosition());
+        settings.setPreferGpu(backend.getSelectedItemPosition()==1&&NativeGoAnalysisEngine.hasGpuBinary(this));
+        settings.setCacheResults(cacheResults.isChecked());
         settings.setFontScalePercent(70+fontSize.getProgress()*10);
         settings.setSearchThreads(new int[]{2,4,6}[power.getSelectedItemPosition()]);
         settings.setBoardSize(boardSize.getSelectedItemPosition()==1?13:9);

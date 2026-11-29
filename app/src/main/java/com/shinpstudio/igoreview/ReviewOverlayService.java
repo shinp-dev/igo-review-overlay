@@ -415,8 +415,11 @@ public final class ReviewOverlayService extends Service {
                     if(generation!=expected)return;
                     evaluated=p;result=computed;drawing.invalidate();
                     String color=p.turn==BoardRecognizer.BLACK?"黒":"白";
+                    String performance=computed.cached?" / キャッシュ":computed.searchMillis>0
+                        ?String.format(Locale.JAPAN," / %d回 %.1f秒 (%.0f回/s)",computed.rootVisits,
+                            computed.searchMillis/1000.0,computed.rootVisits*1000.0/computed.searchMillis):"";
                     message(String.format(Locale.JAPAN,"%s番 勝率 %.1f%% / 形勢 %+.1f目",
-                        color,computed.winrate*100,computed.score));
+                        color,computed.winrate*100,computed.score)+performance);
                 });
             }catch(Exception e){
                 ui.post(()->{

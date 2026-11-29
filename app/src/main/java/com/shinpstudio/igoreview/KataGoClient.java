@@ -21,8 +21,19 @@ final class KataGoClient {
     static final class Result {
         final List<Candidate> moves;
         final double winrate,score;
+        final int rootVisits;
+        final long searchMillis;
+        final boolean cached;
         Result(List<Candidate> moves,double winrate,double score){
-            this.moves=moves;this.winrate=winrate;this.score=score;
+            this(moves,winrate,score,0,0,false);
+        }
+        Result(List<Candidate> moves,double winrate,double score,int rootVisits,long searchMillis,boolean cached){
+            this.moves=java.util.Collections.unmodifiableList(new ArrayList<>(moves));
+            this.winrate=winrate;this.score=score;this.rootVisits=rootVisits;
+            this.searchMillis=searchMillis;this.cached=cached;
+        }
+        Result withTiming(long millis,boolean fromCache){
+            return new Result(moves,winrate,score,rootVisits,millis,fromCache);
         }
     }
     static Result analyze(AppSettings s,BoardRecognizer.Position p,int turn)throws Exception{

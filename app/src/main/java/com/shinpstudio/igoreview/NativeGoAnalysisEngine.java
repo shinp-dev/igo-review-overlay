@@ -12,6 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -37,11 +39,44 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     private static final Pattern VALUE = Pattern.compile("(?:^|\\s)%s\\s+([^\\s]+)");
     private final Context context;
     private final AppSettings settings;
-    private final BlockingQueue<String> outputLines = new LinkedBlockingQueue<>();
+    private BlockingQueue<String> outputLines = new LinkedBlockingQueue<>();
     private Process process;
     private OutputStreamWriter writer;
     private volatile boolean closed;
     private int commandId,startedSize;
+    private String startedConfig="";
+    private final Map<String,KataGoClient.Result> cache = new LinkedHashMap<String,KataGoClient.Result>(32,.75f,true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String,KataGoClient.Result> eldest) {
+            return size()>128;
+        }
+    };
+
+    static boolean hasGpuBinary(Context context) {
+        File f=new File(context.getApplicationInfo().nativeLibraryDir,"libkatago_opencl.so");
+        return f.isFile()&&f.canExecute();
+    }
+
+    static String configurePolicy(String config,int policy) {
+        int normalized=AppSettings.normalizePolicy(policy);
+        double[][] weights={{1.0,.10,.30},{.75,.20,.40},{.50,.30,.50}};
+        String[] keys={"winLossUtilityFactor","staticScoreUtilityFactor","dynamicScoreUtilityFactor"};
+        for(int i=0;i<keys.length;i++) {
+            String key="(?m)^\\s*"+keys[i]+"\\s*=.*$";
+            String value=keys[i]+" = "+weights[normalized][i];
+            if(Pattern.compile(key).matcher(config).find()) config=config.replaceFirst(key,value);
+            else config+=(config.endsWith("\n")?"":"\n")+value+"\n";
+        }
+        return config;
+    }
+
+    static String cacheKey(BoardRecognizer.Position p,int side,String config,int visits,int candidates) {
+        return p.size+":"+side+":"+Arrays.toString(p.stones)+":"+config+":"+visits+":"+candidates;
+    }
+
+    private String engineConfigKey(int size) {
+        return size+":"+settings.searchThreads()+":"+AppSettings.effectiveModelChoice(size,settings.modelChoice())
+            +":"+settings.customModelHash()+":"+settings.policy()+":"+settings.preferGpu();
+    }
 
     NativeGoAnalysisEngine(Context context, AppSettings settings) {
         this.context = context.getApplicationContext();
@@ -74,21 +109,38 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     @Override public synchronized KataGoClient.Result analyze(
             BoardRecognizer.Position board, int toPlay) throws Exception {
         if (closed) throw new IllegalStateException("解析エンジンは終了済みです");
+        String configKey=engineConfigKey(board.size);
+        int visits=settings.visits(), candidates=settings.candidates();
+        String cacheKey=cacheKey(board,toPlay,configKey,visits,candidates);
+        if(settings.cacheResults()) {
+            KataGoClient.Result saved=cache.get(cacheKey);
+            if(saved!=null)return saved.withTiming(0,true);
+        } else cache.clear();
+        long start=android.os.SystemClock.elapsedRealtime();
         ensureStarted(board.size);
         File position = new File(context.getNoBackupFilesDir(), "current-position.sgf");
         Files.write(position.toPath(), sgfFor(board, toPlay).getBytes(StandardCharsets.UTF_8));
         command("loadsgf " + position.getAbsolutePath(), 12);
-        command("kata-set-param maxVisits " + settings.visits(), 12);
+        command("kata-set-param maxVisits " + visits, 12);
+        long searchStart=android.os.SystemClock.elapsedRealtime();
         // This command does not play a move. It emits analysis and a final
         // 'play <move>' marker. Visit budget is capped by config maxTime.
         String result = command("kata-search_analyze " +
             (toPlay == BoardRecognizer.BLACK ? "B" : "W") +
-            " 1 maxmoves " + settings.candidates() + " rootInfo true", 45);
-        return parseAnalysis(result, settings.candidates(),board.size);
+            " 1 maxmoves " + candidates + " rootInfo true", 45);
+        long elapsed=android.os.SystemClock.elapsedRealtime()-searchStart;
+        KataGoClient.Result parsed=parseAnalysis(result,candidates,board.size)
+            .withTiming(elapsed,false);
+        Log.i(TAG,"visits="+parsed.rootVisits+" requested="+visits+" searchMs="+elapsed+
+            " totalMs="+(android.os.SystemClock.elapsedRealtime()-start));
+        // Do not freeze an incomplete (time-limited) search in the result cache.
+        if(settings.cacheResults()&&parsed.rootVisits>=visits)cache.put(cacheKey,parsed);
+        return parsed;
     }
 
     private void ensureStarted(int size) throws Exception {
-        if (process != null && process.isAlive() && startedSize==size) return;
+        String configKey=engineConfigKey(size);
+        if (process != null && process.isAlive() && startedSize==size&&startedConfig.equals(configKey)) return;
         stopProcess();
         File root = new File(context.getNoBackupFilesDir(), "katago");
         if (!root.exists() && !root.mkdirs())
@@ -100,6 +152,12 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         byte[] configBytes = Files.readAllBytes(config.toPath());
         String configured = configureSearchThreads(
             new String(configBytes, StandardCharsets.UTF_8), settings.searchThreads());
+        configured=configurePolicy(configured,settings.policy());
+        if(settings.preferGpu()) {
+            if(!hasGpuBinary(context))throw new IllegalStateException("GPU版KataGoが未同梱です。CPUを選択してください");
+            configured=configured.replace("nnMaxBatchSize = 1","nnMaxBatchSize = "+Math.max(2,settings.searchThreads()/2));
+            configured+="\nopenclUseFP16 = false\n";
+        }
         Files.write(config.toPath(), configured.getBytes(StandardCharsets.UTF_8));
         int modelChoice=AppSettings.effectiveModelChoice(size,settings.modelChoice());
         if(modelChoice==0){
@@ -113,7 +171,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
             if(!network.isFile()||!settings.customModelHash().equals(sha256(network)))
                 throw new IllegalStateException("取り込んだモデルが見つからないか破損しています");
         }
-        File nativeExecutable = new File(context.getApplicationInfo().nativeLibraryDir, "libkatago.so");
+        File nativeExecutable = new File(context.getApplicationInfo().nativeLibraryDir, settings.preferGpu()?"libkatago_opencl.so":"libkatago.so");
         if (!nativeExecutable.isFile())
             throw new IllegalStateException("KataGo本体がAPKにありません。ネイティブ同梱版APKを使用してください");
         ProcessBuilder builder = new ProcessBuilder(nativeExecutable.getAbsolutePath(),
@@ -123,13 +181,15 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         process = builder.start();
         writer = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);
         Process running = process;
+        BlockingQueue<String> sessionLines=new LinkedBlockingQueue<>();
+        outputLines=sessionLines;
         Thread stdout = new Thread(() -> {
             try (BufferedReader in = new BufferedReader(new InputStreamReader(
                     running.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
-                while ((line = in.readLine()) != null) outputLines.offer(line);
+                while ((line = in.readLine()) != null) sessionLines.offer(line);
             } catch (Exception e) { Log.w(TAG, "KataGo stdout failed", e); }
-            finally { outputLines.offer("!ENGINE_EXIT!"); }
+            finally { sessionLines.offer("!ENGINE_EXIT!"); }
         }, "katago-gtp-reader");
         stdout.setDaemon(true);
         stdout.start();
@@ -143,10 +203,11 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         stderr.setDaemon(true);
         stderr.start();
         try {
-            command("boardsize "+size, 90); // Model loading can be slow on first start.
+            command("boardsize "+size, settings.preferGpu()?600:90); // Model loading can be slow on first start.
             command("kata-set-rules chinese", 12);
             command("komi 7", 12);
             startedSize=size;
+            startedConfig=configKey;
         } catch (Exception e) {
             stopProcess();
             throw e;
@@ -292,7 +353,8 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         double rootScore = number(rootChunk, "scoreLead", Double.NaN);
         if (!Double.isFinite(rootWin) || !Double.isFinite(rootScore))
             throw new IllegalStateException("KataGoのルート評価値が不正です");
-        return new KataGoClient.Result(candidates, rootWin, rootScore);
+        int rootVisits=(int)number(rootChunk,"visits",0);
+        return new KataGoClient.Result(candidates,rootWin,rootScore,rootVisits,0,false);
     }
 
     private static final class ParsedMove {
@@ -316,6 +378,6 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     }
 
     @Override public synchronized void close() {
-        closed = true; stopProcess();
+        closed = true; cache.clear(); stopProcess();
     }
 }

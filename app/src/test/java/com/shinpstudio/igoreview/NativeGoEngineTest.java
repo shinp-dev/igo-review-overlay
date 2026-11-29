@@ -17,6 +17,22 @@ public class NativeGoEngineTest {
         String appended=NativeGoAnalysisEngine.configureSearchThreads(without,4);
         assertEquals("maxVisits = 200\nnumSearchThreads = 4\n",appended);
     }
+    @Test public void policyAndCacheSettings() {
+        String base="winLossUtilityFactor = 1.0\nmaxTime = 20\n";
+        String balanced=NativeGoAnalysisEngine.configurePolicy(base,1);
+        assertTrue(balanced.contains("winLossUtilityFactor = 0.75"));
+        assertTrue(balanced.contains("staticScoreUtilityFactor = 0.2"));
+        assertTrue(balanced.contains("dynamicScoreUtilityFactor = 0.4"));
+        assertEquals(1,balanced.split("winLossUtilityFactor =", -1).length-1);
+        assertTrue(NativeGoAnalysisEngine.configurePolicy(base,2).contains("winLossUtilityFactor = 0.5"));
+        assertTrue(NativeGoAnalysisEngine.configurePolicy(base,-1).contains("winLossUtilityFactor = 1.0"));
+        BoardRecognizer.Position p=new BoardRecognizer.Position(new int[81],-1,1);
+        String k=NativeGoAnalysisEngine.cacheKey(p,1,"cpu:0",500,3);
+        assertNotEquals(k,NativeGoAnalysisEngine.cacheKey(p,2,"cpu:0",500,3));
+        assertNotEquals(k,NativeGoAnalysisEngine.cacheKey(p,1,"cpu:1",500,3));
+        assertNotEquals(k,NativeGoAnalysisEngine.cacheKey(p,1,"cpu:0",300,3));
+        assertNotEquals(k,NativeGoAnalysisEngine.cacheKey(p,1,"cpu:0",500,1));
+    }
     @Test public void sgfEmptyBlack() {
         int[] grid = new int[81];
         BoardRecognizer.Position p = new BoardRecognizer.Position(grid, -1, BoardRecognizer.BLACK);
@@ -52,5 +68,7 @@ public class NativeGoEngineTest {
         assertEquals(0, result.moves.get(0).index);
         assertEquals(80, result.moves.get(1).index);
         assertEquals(0.68, result.winrate, 0.0001);
+        assertEquals(100,result.rootVisits);
+        assertTrue(result.withTiming(0,true).cached);
     }
 }

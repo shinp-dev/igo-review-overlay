@@ -8,6 +8,13 @@ final class AppSettings {
     AppSettings(Context c) { p=c.getSharedPreferences("settings",Context.MODE_PRIVATE); }
     String endpoint(){return p.getString("endpoint","");}
     String token(){return p.getString("token","");}
+    static int normalizePolicy(int value){return value==1||value==2?value:0;}
+    int policy(){return normalizePolicy(p.getInt("search_policy",0));}
+    void setPolicy(int value){p.edit().putInt("search_policy",normalizePolicy(value)).apply();}
+    boolean preferGpu(){return p.getBoolean("prefer_gpu",false);}
+    void setPreferGpu(boolean value){p.edit().putBoolean("prefer_gpu",value).apply();}
+    boolean cacheResults(){return p.getBoolean("cache_results",true);}
+    void setCacheResults(boolean value){p.edit().putBoolean("cache_results",value).apply();}
     int visits(){return p.getInt("visits",200);}
     static int normalizeSearchThreads(int value){return value==4||value==6?value:2;}
     int searchThreads(){return normalizeSearchThreads(p.getInt("search_threads",2));}

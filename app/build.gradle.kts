@@ -20,7 +20,7 @@ android {
     }
     packaging {
         jniLibs.useLegacyPackaging = true
-        jniLibs.keepDebugSymbols += "**/libkatago.so"
+        jniLibs.keepDebugSymbols += setOf("**/libkatago.so","**/libkatago_opencl.so")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -36,6 +36,8 @@ dependencies {
 // any network access, NDK, CMake, or external source checkout.
 val engineFile = file("src/main/jniLibs/arm64-v8a/libkatago.so")
 val engineDigest = rootProject.file("third_party/KataGo.arm64.sha256")
+val gpuEngineFile = file("src/main/jniLibs/arm64-v8a/libkatago_opencl.so")
+val gpuEngineDigest = rootProject.file("third_party/KataGo.opencl.arm64.sha256")
 val chunkRoot = rootProject.file("third_party/KataGo-models")
 val modelDir = file("src/main/assets/katago")
 val models = mapOf(
@@ -59,7 +61,7 @@ fun sha256(file: File): String {
 val verifyKataGo = tasks.register("verifyKataGo") {
     group = "verification"
     description = "Verify the vendored engine and reconstruct both models from Git"
-    inputs.files(engineFile, engineDigest)
+    inputs.files(engineFile, engineDigest, gpuEngineFile, gpuEngineDigest)
     inputs.dir(chunkRoot)
     doLast {
         check(engineFile.isFile && engineDigest.isFile) { "Vendored KataGo is missing" }
@@ -70,6 +72,18 @@ val verifyKataGo = tasks.register("verifyKataGo") {
             "Vendored KataGo is not an ARM64 PIE executable"
         }
         check(sha256(engineFile) == engineDigest.readText().trim()) { "KataGo binary checksum mismatch" }
+        if (gpuEngineFile.exists() || gpuEngineDigest.exists()) {
+            check(gpuEngineFile.isFile && gpuEngineDigest.isFile) { "Incomplete vendored OpenCL engine" }
+            val gpuHeader = gpuEngineFile.inputStream().use { it.readNBytes(64) }
+            check(gpuHeader.size == 64 &&
+                gpuHeader.sliceArray(0..5).contentEquals(byteArrayOf(127,69,76,70,2,1)) &&
+                gpuHeader.sliceArray(16..19).contentEquals(byteArrayOf(3,0,183.toByte(),0))) {
+                "Vendored OpenCL engine is not an ARM64 PIE executable"
+            }
+            check(sha256(gpuEngineFile) == gpuEngineDigest.readText().trim()) {
+                "OpenCL engine checksum mismatch"
+            }
+        }
         modelDir.mkdirs()
         for ((name, expected) in models) {
             val parts = File(chunkRoot, name).listFiles()?.filter { it.isFile }?.sortedBy { it.name }
