@@ -480,7 +480,7 @@ public final class ReviewOverlayService extends Service {
             if(!p.sameStones(stable)){
                 Log.d(TAG,"Board recognized; turn unknown");
                 generation++;
-                if(task!=null)task.cancel(true);
+                if(task!=null)task.cancel(!settings.preferGpu());
                 result=null;evaluated=null;drawing.invalidate();
             }
             // Retain this snapshot so a later single-stone transition can infer turn.
@@ -494,7 +494,7 @@ public final class ReviewOverlayService extends Service {
             +", turn="+(turn==BoardRecognizer.BLACK?"black":"white"));
         if(settings.auto()&&shown)analyze(next);
         else {
-            generation++;if(task!=null)task.cancel(true);
+            generation++;if(task!=null)task.cancel(!settings.preferGpu());
             result=null;evaluated=null;drawing.invalidate();
             showRecognizedTurn(turn);
         }
@@ -506,7 +506,7 @@ public final class ReviewOverlayService extends Service {
     private void analyze(BoardRecognizer.Position p){
         generation++;
         final int expected=generation;
-        if(task!=null)task.cancel(true);
+        if(task!=null)task.cancel(!settings.preferGpu());
         evaluated=null;
         result=null;drawing.invalidate();
         message("KataGoで解析中…");
@@ -534,7 +534,7 @@ public final class ReviewOverlayService extends Service {
     }
     private void clearPosition(){
         pending=null;stable=null;confirmations=0;
-        generation++;if(task!=null)task.cancel(true);
+        generation++;if(task!=null)task.cancel(!settings.preferGpu());
         result=null;evaluated=null;
         if(drawing!=null)drawing.invalidate();
     }
