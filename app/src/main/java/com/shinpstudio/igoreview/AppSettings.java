@@ -11,8 +11,10 @@ final class AppSettings {
     static int normalizePolicy(int value){return value==1||value==2?value:0;}
     int policy(){return normalizePolicy(p.getInt("search_policy",0));}
     void setPolicy(int value){p.edit().putInt("search_policy",normalizePolicy(value)).apply();}
-    boolean preferGpu(){return p.getBoolean("prefer_gpu",false);}
-    void setPreferGpu(boolean value){p.edit().putBoolean("prefer_gpu",value).apply();}
+    int backend(){int value=p.getInt("backend",p.getBoolean("prefer_gpu",false)?1:0);return value>=0&&value<=2?value:0;}
+    void setBackend(int value){p.edit().putInt("backend",value>=0&&value<=2?value:0).apply();}
+    boolean preferGpu(){return backend()!=0;}
+    void setPreferGpu(boolean value){setBackend(value?1:0);}
     boolean cacheResults(){return p.getBoolean("cache_results",true);}
     void setCacheResults(boolean value){p.edit().putBoolean("cache_results",value).apply();}
     int visits(){return p.getInt("visits",200);}
