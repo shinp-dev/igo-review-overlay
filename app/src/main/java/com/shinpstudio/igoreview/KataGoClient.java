@@ -13,14 +13,9 @@ import java.util.List;
 final class KataGoClient {
     static final class Candidate {
         final int index,visits;
-        final double winrate,score,localScore;
-        final String pv;
+        final double winrate,score;
         Candidate(int index,int visits,double winrate,double score){
-            this(index,visits,winrate,score,Double.NaN,"");
-        }
-        Candidate(int index,int visits,double winrate,double score,double localScore,String pv){
             this.index=index;this.visits=visits;this.winrate=winrate;this.score=score;
-            this.localScore=localScore;this.pv=pv;
         }
     }
     static final class Result {
