@@ -15,6 +15,10 @@ final class AppSettings {
     void setBackend(int value){p.edit().putInt("backend",value>=0&&value<=2?value:0).apply();}
     boolean preferGpu(){return backend()!=0;}
     void setPreferGpu(boolean value){setBackend(value?1:0);}
+    boolean gpuFp16(){return p.getBoolean("gpu_fp16_auto",true);}
+    void setGpuFp16(boolean value){p.edit().putBoolean("gpu_fp16_auto",value).apply();}
+    int gpuBatch(){int n=p.getInt("gpu_batch",0);return n==1||n==2||n==3||n==4||n==6||n==8?n:0;}
+    void setGpuBatch(int value){p.edit().putInt("gpu_batch",value).apply();}
     boolean cacheResults(){return p.getBoolean("cache_results",true);}
     void setCacheResults(boolean value){p.edit().putBoolean("cache_results",value).apply();}
     int visits(){return p.getInt("visits",200);}
