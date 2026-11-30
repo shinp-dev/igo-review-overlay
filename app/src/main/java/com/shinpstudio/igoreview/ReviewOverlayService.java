@@ -83,8 +83,6 @@ public final class ReviewOverlayService extends Service {
     private int generation;
     private Future<?> task;
     private boolean adjusting,shown;
-    private boolean problemMode;
-    private Button problemButton;
     private long lastSample;
     private final MediaProjection.Callback projectionCallback=new MediaProjection.Callback(){
         @Override public void onStop(){ui.post(ReviewOverlayService.this::stopSelf);}
@@ -200,11 +198,6 @@ public final class ReviewOverlayService extends Service {
         positions.setMinWidth(0);positions.setMinimumWidth(0);
         positions.setOnClickListener(v->showPositionMenu(v));
         header.addView(positions,new LinearLayout.LayoutParams(-2,-2));
-        problemButton=new Button(overlayContext);
-        problemButton.setAllCaps(false);problemButton.setText("詰碁");problemButton.setTextSize(11);
-        problemButton.setMinWidth(0);problemButton.setMinimumWidth(0);
-        problemButton.setOnClickListener(v->toggleProblemMode());
-        header.addView(problemButton,new LinearLayout.LayoutParams(-2,-2));
         panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout row=new LinearLayout(overlayContext);
         row.setGravity(Gravity.CENTER);
@@ -301,23 +294,6 @@ public final class ReviewOverlayService extends Service {
         String value = (r.left / (float) screenWidth) + "," + (r.top / (float) screenHeight)
                 + "," + (r.right / (float) screenWidth) + "," + (r.bottom / (float) screenHeight);
         positionPreferences().edit().putString(positionKey(slot), value).apply();
-    }
-
-    private void toggleProblemMode(){
-        if(adjusting)return;
-        problemMode=!problemMode;
-        generation++;
-        if(task!=null)task.cancel(!settings.preferGpu());
-        result=null;evaluated=null;drawing.invalidate();
-        problemButton.setText(problemMode?"詰碁 ON":"詰碁");
-        if(stable==null){
-            message(problemMode?"詰碁: 盤面を読み取り中…":"通常解析: 盤面を読み取り中…");
-        }else if(stable.turn==BoardRecognizer.UNKNOWN&&turnOverride==BoardRecognizer.UNKNOWN){
-            message("手番を黒・白から選んでください");
-        }else{
-            int turn=turnOverride==BoardRecognizer.UNKNOWN?stable.turn:turnOverride;
-            analyze(new BoardRecognizer.Position(stable.stones,stable.last,turn));
-        }
     }
 
     private void showPositionMenu(View anchor) {
@@ -516,7 +492,7 @@ public final class ReviewOverlayService extends Service {
         stable=next;
         Log.d(TAG,"Board recognized: last="+(p.last<0?"none":(p.last%p.size+1)+","+(p.last/p.size+1))
             +", turn="+(turn==BoardRecognizer.BLACK?"black":"white"));
-        if(settings.auto()&&shown&&!problemMode)analyze(next);
+        if(settings.auto()&&shown)analyze(next);
         else {
             generation++;if(task!=null)task.cancel(!settings.preferGpu());
             result=null;evaluated=null;drawing.invalidate();
@@ -525,22 +501,18 @@ public final class ReviewOverlayService extends Service {
     }
     private void showRecognizedTurn(int turn){
         String side=turn==BoardRecognizer.BLACK?"黒番":"白番";
-        message("盤面認識済み · "+side+(problemMode?" · 詰碁: 解析を押してください":shown?" · 自動解析停止中":" · 評価表示 OFF"));
+        message("盤面認識済み · "+side+(shown?" · 自動解析停止中":" · 評価表示 OFF"));
     }
     private void analyze(BoardRecognizer.Position p){
         generation++;
         final int expected=generation;
         if(task!=null)task.cancel(!settings.preferGpu());
-        final int[] local=problemMode?NativeGoAnalysisEngine.automaticProblem(p):null;
         evaluated=null;
         result=null;drawing.invalidate();
-        if(problemMode&&local==null){
-            message("詰碁の石を認識できません");return;
-        }
-        message(local==null?"KataGoで解析中…":"詰碁を解析中…");
+        message("KataGoで解析中…");
         task=engine.submit(()->{
             try{
-                KataGoClient.Result computed=analysisEngine.analyze(p,p.turn,local);
+                KataGoClient.Result computed=analysisEngine.analyze(p,p.turn);
                 ui.post(()->{
                     if(generation!=expected)return;
                     evaluated=p;result=computed;drawing.invalidate();
@@ -548,11 +520,7 @@ public final class ReviewOverlayService extends Service {
                     String performance=computed.cached?" / キャッシュ":computed.searchMillis>0
                         ?String.format(Locale.JAPAN," / %d回 %.1f秒 (%.0f回/s)",computed.rootVisits,
                             computed.searchMillis/1000.0,computed.rootVisits*1000.0/computed.searchMillis):"";
-                    if(local!=null&&!computed.moves.isEmpty()){
-                        KataGoClient.Candidate best=computed.moves.get(0);
-                        message(String.format(Locale.JAPAN,"詰碁 %s · 死活指標 %+.2f / %s",
-                            color,best.localScore,best.pv)+performance);
-                    }else message(String.format(Locale.JAPAN,"%s番 勝率 %.1f%% / 形勢 %+.1f目",
+                    message(String.format(Locale.JAPAN,"%s番 勝率 %.1f%% / 形勢 %+.1f目",
                         color,computed.winrate*100,computed.score)+performance);
                 });
             }catch(Exception e){
@@ -642,11 +610,6 @@ public final class ReviewOverlayService extends Service {
                 paint.setTextAlign(Paint.Align.CENTER);paint.setColor(Color.WHITE);
                 int metric=settings.metric();
                 float textScale=settings.fontScalePercent()/100f;
-                if(problemMode&&Double.isFinite(move.localScore)){
-                    drawFittedText(canvas,String.format(Locale.JAPAN,"%+.2f",move.localScore),cx,cy+.07f*sy,
-                        Math.min(dp(13f),sy*.20f)*textScale,radius);
-                    continue;
-                }
                 if(metric==0||metric==2){
                     String win=String.format(Locale.JAPAN,"%.0f%%",move.winrate*100);
                     drawFittedText(canvas,win,cx,cy+(metric==2?-.025f: .07f)*sy,
