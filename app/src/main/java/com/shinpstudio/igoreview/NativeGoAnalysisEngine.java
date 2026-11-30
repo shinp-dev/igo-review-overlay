@@ -51,10 +51,15 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         }
     };
 
-    static boolean hasGpuBinary(Context context) {
-        File f=new File(context.getApplicationInfo().nativeLibraryDir,"libkatago_opencl.so");
-        return f.isFile()&&f.canExecute();
+    static String backendExecutable(int backend) {
+        return backend==1?"libkatago_opencl.so":backend==2?"libkatago_clvk.so":"libkatago.so";
     }
+    static boolean hasBackend(Context context,int backend) {
+        File dir=new File(context.getApplicationInfo().nativeLibraryDir);
+        File f=new File(dir,backendExecutable(backend));
+        return f.isFile()&&f.canExecute()&&(backend!=2||new File(dir,"libOpenCL.so").isFile());
+    }
+    static boolean hasGpuBinary(Context context) {return hasBackend(context,1);}
 
     static String configurePolicy(String config,int policy) {
         int normalized=AppSettings.normalizePolicy(policy);
@@ -75,7 +80,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
 
     private String engineConfigKey(int size) {
         return size+":"+settings.searchThreads()+":"+AppSettings.effectiveModelChoice(size,settings.modelChoice())
-            +":"+settings.customModelHash()+":"+settings.policy()+":"+settings.preferGpu();
+            +":"+settings.customModelHash()+":"+settings.policy()+":"+settings.backend();
     }
 
     NativeGoAnalysisEngine(Context context, AppSettings settings) {
@@ -154,7 +159,7 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
             new String(configBytes, StandardCharsets.UTF_8), settings.searchThreads());
         configured=configurePolicy(configured,settings.policy());
         if(settings.preferGpu()) {
-            if(!hasGpuBinary(context))throw new IllegalStateException("GPU版KataGoが未同梱です。CPUを選択してください");
+            if(!hasBackend(context,settings.backend()))throw new IllegalStateException("GPU版KataGoが未同梱です。CPUを選択してください");
             configured=configured.replace("nnMaxBatchSize = 1","nnMaxBatchSize = "+Math.max(2,settings.searchThreads()/2));
             configured+="\nopenclUseFP16 = false\n";
         }
@@ -171,12 +176,21 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
             if(!network.isFile()||!settings.customModelHash().equals(sha256(network)))
                 throw new IllegalStateException("取り込んだモデルが見つからないか破損しています");
         }
-        File nativeExecutable = new File(context.getApplicationInfo().nativeLibraryDir, settings.preferGpu()?"libkatago_opencl.so":"libkatago.so");
+        File nativeExecutable = new File(context.getApplicationInfo().nativeLibraryDir, backendExecutable(settings.backend()));
         if (!nativeExecutable.isFile())
             throw new IllegalStateException("KataGo本体がAPKにありません。ネイティブ同梱版APKを使用してください");
         ProcessBuilder builder = new ProcessBuilder(nativeExecutable.getAbsolutePath(),
             "gtp", "-config", config.getAbsolutePath(), "-model", network.getAbsolutePath());
         builder.directory(root);
+        if(settings.preferGpu()){
+            File tuningHome=new File(root,settings.backend()==1?"opencl":"clvk");
+            if(!tuningHome.isDirectory()&&!tuningHome.mkdirs())throw new IllegalStateException("GPU作業フォルダを作成できません");
+            builder.environment().put("HOME",tuningHome.getAbsolutePath());
+            // Keep the vendor and Vulkan OpenCL implementations isolated.
+            String vendor="/vendor/lib64:/vendor/lib64/egl:/odm/lib64";
+            builder.environment().put("LD_LIBRARY_PATH",settings.backend()==1?vendor:
+                context.getApplicationInfo().nativeLibraryDir);
+        }
         builder.redirectErrorStream(false);
         process = builder.start();
         writer = new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8);
