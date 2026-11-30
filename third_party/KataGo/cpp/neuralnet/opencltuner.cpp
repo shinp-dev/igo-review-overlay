@@ -4542,7 +4542,13 @@ void OpenCLTuner::tune(
       static constexpr double FP16_TENSORCORE_REQUIRED_SPEEDUP = 0.9;
       bool foundGoodFP16 = false;
 
-      bool shouldTestFP16TensorCores = testFP16TensorCoresMode == enabled_t::True || (testFP16TensorCoresMode == enabled_t::Auto && !foundGoodFP16);
+      // The WMMA kernels embed NVIDIA PTX inline assembly, not portable OpenCL.
+      // Some non-NVIDIA drivers abort during compilation instead of reporting CL_BUILD_PROGRAM_FAILURE.
+      const bool supportsNvidiaWmma = device->info.vendor.find("NVIDIA") != string::npos;
+      bool shouldTestFP16TensorCores = supportsNvidiaWmma &&
+        (testFP16TensorCoresMode == enabled_t::True || (testFP16TensorCoresMode == enabled_t::Auto && !foundGoodFP16));
+      if(!supportsNvidiaWmma)
+        out << "Skipping NVIDIA WMMA tensor core tuning on " << device->info.vendor << " GPU" << endl;
       if(shouldTestFP16TensorCores) {
         {
           OpenCLTuneParams result16;
