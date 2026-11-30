@@ -18,6 +18,7 @@ public final class MainActivity extends Activity {
     private final int[] visitValues={50,100,200,300,500,750,1000};
     private AppSettings settings;
     private Spinner visits,candidates,metric,model,power,boardSize,policy,backend;
+    private final java.util.List<Integer> backendIds=new java.util.ArrayList<>();
     private SeekBar opacity,fontSize;
     private Switch autoRefresh,cacheResults;
     private TextView modelStatus;
@@ -62,12 +63,14 @@ public final class MainActivity extends Activity {
             refreshModelPicker();
         });
         section(root,"解析設定");
-        boolean gpuAvailable=NativeGoAnalysisEngine.hasGpuBinary(this);
-        backend=spinner(root,"推論バックエンド",gpuAvailable
-            ?new String[]{"CPU (Eigen)","GPU (OpenCL・試験版)"}
-            :new String[]{"CPU (Eigen)"},gpuAvailable&&settings.preferGpu()?1:0);
-        note(root,gpuAvailable?"GPUは試験版です。初回チューニングに時間がかかる場合があります。GPU起動失敗時はCPUに切り替えてください。"
-            :"GPU版は未同梱です。OpenCL版ARM64実行ファイルが同梱されたビルドで選択できます。");
+        backendIds.clear();
+        java.util.List<String> names=new java.util.ArrayList<>();
+        backendIds.add(0);names.add("CPU (Eigen)");
+        if(NativeGoAnalysisEngine.hasBackend(this,1)){backendIds.add(1);names.add("GPU (OpenCL・試験版)");}
+        if(NativeGoAnalysisEngine.hasBackend(this,2)){backendIds.add(2);names.add("GPU (Vulkan / clvk・試験版)");}
+        backend=spinner(root,"推論バックエンド",names.toArray(new String[0]),Math.max(0,backendIds.indexOf(settings.backend())));
+        note(root,"GPUは初回チューニングに時間がかかる場合があります。起動失敗時はCPUを選択してください。未同梱: "+
+            (!backendIds.contains(1)?"OpenCL ":"")+(!backendIds.contains(2)?"clvk":""));
         policy=spinner(root,"探索方針",new String[]{"標準（KataGo標準）","バランス（試験設定）","目数重視（試験設定）"},settings.policy());
         note(root,"表示評価値だけでなく探索の勝敗・目数の重みを変更します。目数重視は黒白共通です。");
         cacheResults=new Switch(this);
@@ -215,7 +218,7 @@ public final class MainActivity extends Activity {
             candidates.getSelectedItemPosition()+1,metric.getSelectedItemPosition(),
             opacity.getProgress()+20,autoRefresh.isChecked());
         settings.setPolicy(policy.getSelectedItemPosition());
-        settings.setPreferGpu(backend.getSelectedItemPosition()==1&&NativeGoAnalysisEngine.hasGpuBinary(this));
+        settings.setBackend(backendIds.get(Math.max(0,backend.getSelectedItemPosition())));
         settings.setCacheResults(cacheResults.isChecked());
         settings.setFontScalePercent(70+fontSize.getProgress()*10);
         settings.setSearchThreads(new int[]{2,4,6}[power.getSelectedItemPosition()]);
