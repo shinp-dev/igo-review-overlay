@@ -80,7 +80,8 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
 
     private String engineConfigKey(int size) {
         return size+":"+settings.searchThreads()+":"+AppSettings.effectiveModelChoice(size,settings.modelChoice())
-            +":"+settings.customModelHash()+":"+settings.policy()+":"+settings.backend();
+            +":"+settings.customModelHash()+":"+settings.policy()+":"+settings.backend()
+            +":"+settings.gpuFp16()+":"+settings.gpuBatch();
     }
 
     NativeGoAnalysisEngine(Context context, AppSettings settings) {
@@ -113,10 +114,14 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
 
     @Override public synchronized KataGoClient.Result analyze(
             BoardRecognizer.Position board, int toPlay) throws Exception {
+        return analyze(board,toPlay,null);
+    }
+
+    @Override public synchronized KataGoClient.Result analyze(BoardRecognizer.Position board,int toPlay,int[] problem) throws Exception {
         if (closed) throw new IllegalStateException("解析エンジンは終了済みです");
         String configKey=engineConfigKey(board.size);
         int visits=settings.visits(), candidates=settings.candidates();
-        String cacheKey=cacheKey(board,toPlay,configKey,visits,candidates);
+        String cacheKey=cacheKey(board,toPlay,configKey,visits,candidates)+":"+Arrays.toString(problem);
         if(settings.cacheResults()) {
             KataGoClient.Result saved=cache.get(cacheKey);
             if(saved!=null)return saved.withTiming(0,true);
@@ -130,12 +135,20 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         long searchStart=android.os.SystemClock.elapsedRealtime();
         // This command does not play a move. It emits analysis and a final
         // 'play <move>' marker. Visit budget is capped by config maxTime.
+        String extra="";
+        int count=candidates;
+        if(problem!=null){
+            String allowed=problemMoves(board.size,problem);
+            // Restrict both colors for up to 200 plies. Pass remains possible.
+            extra=" allow B "+allowed+" 200 allow W "+allowed+" 200 movesOwnership true";
+            count=Math.min(24,(problem[2]-problem[0]+1)*(problem[3]-problem[1]+1));
+        }
         String result = command("kata-search_analyze " +
             (toPlay == BoardRecognizer.BLACK ? "B" : "W") +
-            " 1 maxmoves " + candidates + " rootInfo true", 45);
+            " 100 maxmoves " + count + " rootInfo true"+extra, 45);
         long elapsed=android.os.SystemClock.elapsedRealtime()-searchStart;
-        KataGoClient.Result parsed=parseAnalysis(result,candidates,board.size)
-            .withTiming(elapsed,false);
+        KataGoClient.Result parsed=(problem==null?parseAnalysis(result,candidates,board.size):
+            parseProblem(result,candidates,board,problem)).withTiming(elapsed,false);
         Log.i(TAG,"visits="+parsed.rootVisits+" requested="+visits+" searchMs="+elapsed+
             " totalMs="+(android.os.SystemClock.elapsedRealtime()-start));
         // Do not freeze an incomplete (time-limited) search in the result cache.
@@ -158,10 +171,13 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         String configured = configureSearchThreads(
             new String(configBytes, StandardCharsets.UTF_8), settings.searchThreads());
         configured=configurePolicy(configured,settings.policy());
+        configured+="\ndefaultBoardSize = "+size+"\n";
+        configured=configured.replace("analysisPVLen = 1","analysisPVLen = 12");
         if(settings.preferGpu()) {
             if(!hasBackend(context,settings.backend()))throw new IllegalStateException("GPU版KataGoが未同梱です。CPUを選択してください");
-            configured=configured.replace("nnMaxBatchSize = 1","nnMaxBatchSize = "+Math.max(2,settings.searchThreads()/2));
-            configured+="\nopenclUseFP16 = false\n";
+            int batch=settings.gpuBatch()==0?Math.max(2,settings.searchThreads()/2):settings.gpuBatch();
+            configured=configured.replace("nnMaxBatchSize = 1","nnMaxBatchSize = "+batch);
+            configured+="\nopenclUseFP16 = "+(settings.gpuFp16()?"auto":"false")+"\n";
         }
         Files.write(config.toPath(), configured.getBytes(StandardCharsets.UTF_8));
         int modelChoice=AppSettings.effectiveModelChoice(size,settings.modelChoice());
@@ -369,6 +385,82 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
             throw new IllegalStateException("KataGoのルート評価値が不正です");
         int rootVisits=(int)number(rootChunk,"visits",0);
         return new KataGoClient.Result(candidates,rootWin,rootScore,rootVisits,0,false);
+    }
+
+    static String coordinate(int index,int size){
+        return ""+"ABCDEFGHJKLMN".charAt(index%size)+(size-index/size);
+    }
+    static String problemMoves(int size,int[] p){
+        if(p.length!=5||p[0]<0||p[1]<0||p[2]>=size||p[3]>=size||p[0]>p[2]||p[1]>p[3])
+            throw new IllegalArgumentException("詰碁範囲が不正です");
+        StringBuilder out=new StringBuilder();
+        for(int y=p[1];y<=p[3];y++)for(int x=p[0];x<=p[2];x++){
+            if(out.length()>0)out.append(',');
+            out.append(coordinate(y*size+x,size));
+        }
+        // Allow passing, including when the local area is exhausted.
+        return out.append(",pass").toString();
+    }
+    static boolean inProblem(int i,int size,int[] p){
+        return i>=0&&i<size*size&&i%size>=p[0]&&i%size<=p[2]&&i/size>=p[1]&&i/size<=p[3];
+    }
+    static List<Integer> targetGroup(BoardRecognizer.Position board,int target){
+        List<Integer> group=new ArrayList<>();
+        if(target<0||target>=board.stones.length||board.stones[target]==BoardRecognizer.EMPTY)return group;
+        int size=board.size,color=board.stones[target];
+        boolean[] seen=new boolean[board.stones.length];
+        group.add(target);seen[target]=true;
+        for(int k=0;k<group.size();k++){
+            int i=group.get(k),x=i%size,y=i/size;
+            int[] neighbors={x>0?i-1:-1,x+1<size?i+1:-1,y>0?i-size:-1,y+1<size?i+size:-1};
+            for(int j:neighbors)if(j>=0&&!seen[j]&&board.stones[j]==color){seen[j]=true;group.add(j);}
+        }
+        return group;
+    }
+    static KataGoClient.Result parseProblem(String response,int count,BoardRecognizer.Position board,int[] problem){
+        // Use only the final complete report, not stale candidates from earlier iterations.
+        String last="";
+        for(String line:response.split("\\r?\\n"))if(line.contains("rootInfo ")&&line.contains("info move "))last=line;
+        if(last.isEmpty())throw new IllegalStateException("詰碁の解析結果がありません");
+        KataGoClient.Result root=parseAnalysis(last,24,board.size);
+        List<Integer> group=targetGroup(board,problem[4]);
+        if(group.isEmpty())throw new IllegalStateException("対象の石を選択してください");
+        List<KataGoClient.Candidate> local=new ArrayList<>();
+        Matcher seg=INFO.matcher(last);
+        List<int[]> ranges=new ArrayList<>();
+        while(seg.find())ranges.add(new int[]{seg.start(),seg.end()});
+        for(int k=0;k<ranges.size();k++){
+            String chunk=last.substring(ranges.get(k)[1],k+1<ranges.size()?ranges.get(k+1)[0]:last.length());
+            String[] tokens=chunk.trim().split("\\s+");
+            int index=KataGoClient.parseCoordinate(tokens[0],board.size);
+            if(!inProblem(index,board.size,problem))continue;
+            int at=-1,pvAt=-1;
+            for(int j=0;j<tokens.length;j++){
+                if(tokens[j].equals("movesOwnership"))at=j+1;
+                if(tokens[j].equals("pv"))pvAt=j+1;
+            }
+            if(at<0||tokens.length<at+board.size*board.size)continue;
+            double score=0;
+            try{for(int i:group)score+=Double.parseDouble(tokens[at+i]);}catch(NumberFormatException e){continue;}
+            score/=group.size();
+            if(!Double.isFinite(score))continue;
+            StringBuilder pv=new StringBuilder();
+            if(pvAt>=0)for(int j=pvAt;j<tokens.length&&j<pvAt+12;j++){
+                if(KataGoClient.parseCoordinate(tokens[j],board.size)<0&&!tokens[j].equalsIgnoreCase("pass"))break;
+                if(pv.length()>0)pv.append(' ');
+                pv.append(tokens[j]);
+            }
+            double win=number(chunk,"winrate",Double.NaN),lead=number(chunk,"scoreLead",Double.NaN);
+            int visits=(int)number(chunk,"visits",0);
+            if(visits<=0||!Double.isFinite(win)||!Double.isFinite(lead))continue;
+            local.add(new KataGoClient.Candidate(index,visits,win,lead,score,pv.toString()));
+        }
+        // Ownership is relative to the side to move. Positive favors that side,
+        // whether the goal is saving its own chain or capturing the opposing chain.
+        local.sort(Comparator.<KataGoClient.Candidate>comparingDouble(c->c.localScore).reversed()
+            .thenComparing(Comparator.comparingInt((KataGoClient.Candidate c)->c.visits).reversed()));
+        if(local.isEmpty())throw new IllegalStateException("範囲内の候補手がありません");
+        return new KataGoClient.Result(local.subList(0,Math.min(count,local.size())),root.winrate,root.score,root.rootVisits,0,false);
     }
 
     private static final class ParsedMove {
