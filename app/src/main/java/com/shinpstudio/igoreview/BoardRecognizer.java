@@ -14,10 +14,12 @@ final class BoardRecognizer {
         {13,30}, {13,-30}, {-13,30}, {-13,-30}
     };
     // The joseki caption can overlap the lower half of the last row.
-    // Use only the upper inner core, inside the 24% last-move ring.
+    // Sample the upper annulus instead of the inner core: the last-move
+    // ring and our own candidate markers occupy the core, and a small
+    // calibration error can move core samples onto the ring.
     private static final int[][] BOTTOM_OFFSETS = {
-        {8,-8}, {-8,-8}, {13,-8}, {-13,-8},
-        {8,-13}, {-8,-13}, {11,-11}, {-11,-11}
+        {30,-12}, {-30,-12}, {25,-20}, {-25,-20},
+        {17,-28}, {-17,-28}, {10,-32}, {-10,-32}
     };
     static final class RecognitionException extends IllegalArgumentException {
         final String detail;
@@ -66,7 +68,7 @@ final class BoardRecognizer {
                 cx+Math.round(stepX*delta[0]/100f),cy+Math.round(stepY*delta[1]/100f)))]++;
             int color=votes[BLACK]>=6?BLACK:votes[WHITE]>=6?WHITE:votes[EMPTY]>=6?EMPTY:UNKNOWN;
             if (color == UNKNOWN) {
-                throw new RecognitionException("盤面を読み取れません。枠を外周交点に合わせてください",
+                throw new RecognitionException("盤面認識失敗（"+size+"路・"+(col+1)+"列 "+(row+1)+"行）",
                     "column=" + (col + 1) + ", row=" + (row + 1) + ", votes(empty/black/white/unknown)="
                         + Arrays.toString(votes));
             }
