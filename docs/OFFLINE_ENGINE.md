@@ -47,3 +47,18 @@
 - 状態表示とlogcat (NativeKataGo) に実訪問数・探索秒数・訪問数/秒を表示。maxTime=20の上限は維持。
 - GPUバックエンドは任意の検証済みARM64 PIE `app/src/main/jniLibs/arm64-v8a/libkatago_opencl.so` と `third_party/KataGo.opencl.arm64.sha256` がGitに同梱されたビルドでのみ選択可能。現時点ではバイナリ未同梱。CPU版は従来通り動作する。
 - GPU試作には同梱KataGoのUSE_BACKEND=OPENCLビルド、OpenCLヘッダーとAndroidでロード可能なICD/ドライバの確認が必要。Pixel 8a実機でドライバ可視性、チューニング、同一モデル・局面の数値と速度を確認後にバイナリを追加する。通常ビルドで外部取得しない。
+
+
+## GPU試験ビルド（Windows・明示実行）
+
+通常のGradleビルドはCPU同梱版のまま動作する。GPU用ファイルが揃った場合だけ、設定にOpenCLまたはVulkan/clvkが出る。バイナリの存在は実機での動作を保証しない。
+
+- NDK 27.3.13750724、CMake 3.22.1、Git、Android SDK platform-toolsが必要。
+- 端末のドライバをリンク時だけ参照するOpenCL版：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File build-gpu.ps1 -Backend OpenCL -Serial <adb serial>`
+- clvk版は、公式clvkソースから別途ビルドしたARM64のオンラインコンパイラ込み libOpenCL.so（SONAME libOpenCL.so、静的C++ランタイム）とそのライセンス・依存ライブラリの告知ファイルが必要：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File build-gpu.ps1 -Backend clvk -ClvkLibrary <path> -ClvkLicense <notices>`
+- 初回の明示GPUビルドのみ、Khronos OpenCL-Headersのv2024.10.24を取得する。取得済みのヘッダは -OpenCLHeaders で指定可能。通常のGradleでは取得しない。
+- スクリプトはGPU実行ファイルとSHA-256を生成し、clvkの場合はライブラリと告知も同梱する。ベンダードライバはAPKに含めない。
+- OpenCLとclvkは別の実行ファイル、設定ID、解析キャッシュキー、チューニング用HOMEを使う。初回起動時にアプリ側からドライバをロードできるか、探索が完了するかを実機確認すること。clvkの推移的依存ライブラリは事前に確認すること。
+- GPU用バイナリはまだGitにコミットしていない。クロスビルド、APKビルド、Pixel 8aでの実行はいずれも未検証。
