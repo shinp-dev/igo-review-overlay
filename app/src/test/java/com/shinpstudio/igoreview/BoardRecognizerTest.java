@@ -110,6 +110,21 @@ public class BoardRecognizerTest {
         }
     }
 
+    @Test public void ignoresCandidateMarkerOnEmptyBottomIntersection() {
+        ByteBuffer image = board(-1);
+        int cx = LEFT + 4 * CELL, cy = TOP + GRID_SPAN;
+        for (int y = cy - 9; y <= cy + 9; y++) {
+            for (int x = cx - 9; x <= cx + 9; x++) {
+                if (Math.hypot(x - cx, y - cy) <= CELL * .24)
+                    putRgb(image, x, y, 0x213a55);
+            }
+        }
+        int[] expected = new int[81];
+        expected[BLACK_POINT] = BLACK;
+        expected[WHITE_POINT] = WHITE;
+        assertArrayEquals(expected, read(image).stones);
+    }
+
     private static BoardRecognizer.Position read(ByteBuffer image) {
         return BoardRecognizer.read(image, STRIDE, 4, WIDTH, HEIGHT,
             LEFT, TOP, LEFT + GRID_SPAN, TOP + GRID_SPAN);
