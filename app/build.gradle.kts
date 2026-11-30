@@ -20,7 +20,7 @@ android {
     }
     packaging {
         jniLibs.useLegacyPackaging = true
-        jniLibs.keepDebugSymbols += setOf("**/libkatago.so","**/libkatago_opencl.so")
+        jniLibs.keepDebugSymbols += setOf("**/libkatago.so","**/libkatago_opencl.so","**/libkatago_clvk.so","**/libOpenCL.so")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -38,6 +38,10 @@ val engineFile = file("src/main/jniLibs/arm64-v8a/libkatago.so")
 val engineDigest = rootProject.file("third_party/KataGo.arm64.sha256")
 val gpuEngineFile = file("src/main/jniLibs/arm64-v8a/libkatago_opencl.so")
 val gpuEngineDigest = rootProject.file("third_party/KataGo.opencl.arm64.sha256")
+val clvkEngineFile = file("src/main/jniLibs/arm64-v8a/libkatago_clvk.so")
+val clvkLibrary = file("src/main/jniLibs/arm64-v8a/libOpenCL.so")
+val clvkEngineDigest = rootProject.file("third_party/KataGo.clvk.arm64.sha256")
+val clvkLibraryDigest = rootProject.file("third_party/clvk.arm64.sha256")
 val chunkRoot = rootProject.file("third_party/KataGo-models")
 val modelDir = file("src/main/assets/katago")
 val models = mapOf(
@@ -61,7 +65,7 @@ fun sha256(file: File): String {
 val verifyKataGo = tasks.register("verifyKataGo") {
     group = "verification"
     description = "Verify the vendored engine and reconstruct both models from Git"
-    inputs.files(engineFile, engineDigest, gpuEngineFile, gpuEngineDigest)
+    inputs.files(engineFile, engineDigest, gpuEngineFile, gpuEngineDigest, clvkEngineFile, clvkLibrary, clvkEngineDigest, clvkLibraryDigest)
     inputs.dir(chunkRoot)
     doLast {
         check(engineFile.isFile && engineDigest.isFile) { "Vendored KataGo is missing" }
@@ -82,6 +86,15 @@ val verifyKataGo = tasks.register("verifyKataGo") {
             }
             check(sha256(gpuEngineFile) == gpuEngineDigest.readText().trim()) {
                 "OpenCL engine checksum mismatch"
+            }
+        }
+        if (listOf(clvkEngineFile, clvkLibrary, clvkEngineDigest, clvkLibraryDigest).any { it.exists() }) {
+            check(listOf(clvkEngineFile, clvkLibrary, clvkEngineDigest, clvkLibraryDigest).all { it.isFile }) { "Incomplete clvk backend" }
+            for ((binary, digest) in listOf(clvkEngineFile to clvkEngineDigest, clvkLibrary to clvkLibraryDigest)) {
+                val header = binary.inputStream().use { it.readNBytes(64) }
+                check(header.size == 64 && header.sliceArray(0..5).contentEquals(byteArrayOf(127,69,76,70,2,1)) &&
+                    header.sliceArray(16..19).contentEquals(byteArrayOf(3,0,183.toByte(),0))) { "Invalid ARM64 ELF: " + binary.name }
+                check(sha256(binary) == digest.readText().trim()) { "clvk checksum mismatch: " + binary.name }
             }
         }
         modelDir.mkdirs()
