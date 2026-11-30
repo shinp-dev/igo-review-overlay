@@ -15,9 +15,10 @@ import android.graphics.Color;
 public final class MainActivity extends Activity {
     private static final int CAPTURE_REQUEST=1001;
     private static final int MODEL_REQUEST=1002;
+    private final int[] gpuBatches={0,1,2,3,4,6,8};
     private final int[] visitValues={50,100,200,300,500,750,1000};
     private AppSettings settings;
-    private Spinner visits,candidates,metric,model,power,boardSize,policy,backend;
+    private Spinner visits,candidates,metric,model,power,boardSize,policy,backend,gpuPrecision,gpuBatch;
     private final java.util.List<Integer> backendIds=new java.util.ArrayList<>();
     private SeekBar opacity,fontSize;
     private Switch autoRefresh,cacheResults;
@@ -71,6 +72,11 @@ public final class MainActivity extends Activity {
         backend=spinner(root,"推論バックエンド",names.toArray(new String[0]),Math.max(0,backendIds.indexOf(settings.backend())));
         note(root,"GPUは初回チューニングに時間がかかる場合があります。起動失敗時はCPUを選択してください。未同梱: "+
             (!backendIds.contains(1)?"OpenCL ":"")+(!backendIds.contains(2)?"clvk":""));
+        gpuPrecision=spinner(root,"GPU演算精度",new String[]{"自動（FP16を検証して選択）","FP32固定"},settings.gpuFp16()?0:1);
+        int batchIndex=0;
+        for(int i=0;i<gpuBatches.length;i++)if(gpuBatches[i]==settings.gpuBatch())batchIndex=i;
+        gpuBatch=spinner(root,"GPUバッチサイズ",new String[]{"自動","1","2","3","4","6","8"},batchIndex);
+        note(root,"GPU専用設定。FP16はチューニング結果に従います。バッチを増やしても速くなるとは限りません。");
         policy=spinner(root,"探索方針",new String[]{"標準（KataGo標準）","バランス（試験設定）","目数重視（試験設定）"},settings.policy());
         note(root,"表示評価値だけでなく探索の勝敗・目数の重みを変更します。目数重視は黒白共通です。");
         cacheResults=new Switch(this);
@@ -219,6 +225,8 @@ public final class MainActivity extends Activity {
             opacity.getProgress()+20,autoRefresh.isChecked());
         settings.setPolicy(policy.getSelectedItemPosition());
         settings.setBackend(backendIds.get(Math.max(0,backend.getSelectedItemPosition())));
+        settings.setGpuFp16(gpuPrecision.getSelectedItemPosition()==0);
+        settings.setGpuBatch(gpuBatches[gpuBatch.getSelectedItemPosition()]);
         settings.setCacheResults(cacheResults.isChecked());
         settings.setFontScalePercent(70+fontSize.getProgress()*10);
         settings.setSearchThreads(new int[]{2,4,6}[power.getSelectedItemPosition()]);
