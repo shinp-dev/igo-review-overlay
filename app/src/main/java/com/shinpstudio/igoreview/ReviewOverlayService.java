@@ -83,6 +83,9 @@ public final class ReviewOverlayService extends Service {
     private int generation;
     private Future<?> task;
     private boolean adjusting,shown;
+    private int[] problem;
+    private View problemPicker;
+    private Button problemButton;
     private long lastSample;
     private final MediaProjection.Callback projectionCallback=new MediaProjection.Callback(){
         @Override public void onStop(){ui.post(ReviewOverlayService.this::stopSelf);}
@@ -198,6 +201,11 @@ public final class ReviewOverlayService extends Service {
         positions.setMinWidth(0);positions.setMinimumWidth(0);
         positions.setOnClickListener(v->showPositionMenu(v));
         header.addView(positions,new LinearLayout.LayoutParams(-2,-2));
+        problemButton=new Button(overlayContext);
+        problemButton.setAllCaps(false);problemButton.setText("詰碁");problemButton.setTextSize(11);
+        problemButton.setMinWidth(0);problemButton.setMinimumWidth(0);
+        problemButton.setOnClickListener(v->showProblemMenu(v));
+        header.addView(problemButton,new LinearLayout.LayoutParams(-2,-2));
         panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout row=new LinearLayout(overlayContext);
         row.setGravity(Gravity.CENTER);
@@ -229,6 +237,8 @@ public final class ReviewOverlayService extends Service {
         Button adjust=new Button(overlayContext);
         adjust.setAllCaps(false);adjust.setText("枠調整");adjust.setTextSize(11);
         adjust.setOnClickListener(v->{
+            if(problemPicker!=null)finishProblemPicker();
+            clearProblem();
             adjusting=!adjusting;
             captureFrame=null;
             upperHandle.setVisibility(adjusting?View.VISIBLE:View.GONE);
@@ -296,6 +306,101 @@ public final class ReviewOverlayService extends Service {
         positionPreferences().edit().putString(positionKey(slot), value).apply();
     }
 
+    private void clearProblem(){
+        problem=null;
+        generation++;
+        if(task!=null)task.cancel(!settings.preferGpu());
+        result=null;evaluated=null;
+        if(problemButton!=null)problemButton.setText("詰碁");
+        if(drawing!=null)drawing.invalidate();
+    }
+
+    private void showProblemMenu(View anchor){
+        if(adjusting)return;
+        if(problemPicker!=null){finishProblemPicker();message("範囲指定を中止しました");return;}
+        PopupMenu menu=new PopupMenu(overlayContext,anchor);
+        menu.getMenu().add(0,1,0,"詰碁の範囲と対象石を指定");
+        menu.getMenu().add(0,2,1,"通常解析に戻る");
+        menu.setOnMenuItemClickListener(item->{
+            if(item.getItemId()==1)startProblemPicker();
+            else {clearProblem();message("通常解析に戻りました");}
+            return true;
+        });
+        menu.show();
+    }
+
+    private void startProblemPicker(){
+        if(stable==null){message("先に盤面を認識してください");return;}
+        if(problemPicker!=null)return;
+        final BoardRecognizer.Position snapshot=stable;
+        generation++;
+        if(task!=null)task.cancel(!settings.preferGpu());
+        result=null;evaluated=null;drawing.invalidate();
+        captureFrame=null; // Do not recognize selection graphics as stones.
+        message("範囲をドラッグ → 対象石をタップ");
+        final float dx=frame.width()/(float)(boardSize-1),dy=frame.height()/(float)(boardSize-1);
+        final int left=Math.max(0,frame.left-Math.round(dx/2)),top=Math.max(0,frame.top-Math.round(dy/2));
+        final int right=Math.min(screenWidth,frame.right+Math.round(dx/2)),bottom=Math.min(screenHeight,frame.bottom+Math.round(dy/2));
+        View picker=new View(overlayContext){
+            final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+            int x1=-1,y1=-1,x2=-1,y2=-1;
+            boolean selected=false;
+            int col(float x){return clamp(Math.round((x+left-frame.left)/dx),0,boardSize-1);}
+            int row(float y){return clamp(Math.round((y+top-frame.top)/dy),0,boardSize-1);}
+            @Override public boolean onTouchEvent(MotionEvent event){
+                int x=col(event.getX()),y=row(event.getY());
+                if(event.getActionMasked()==MotionEvent.ACTION_CANCEL){finishProblemPicker();return true;}
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    if(!selected){x1=x2=x;y1=y2=y;invalidate();}
+                    return true;
+                }
+                if(event.getActionMasked()==MotionEvent.ACTION_MOVE&&!selected){
+                    x2=x;y2=y;invalidate();return true;
+                }
+                if(event.getActionMasked()==MotionEvent.ACTION_UP){
+                    if(!selected){
+                        x2=x;y2=y;
+                        if(x1==x2&&y1==y2){message("対象範囲をドラッグしてください");return true;}
+                        selected=true;invalidate();message("生死を調べる対象石をタップ");return true;
+                    }
+                    int l=Math.min(x1,x2),t=Math.min(y1,y2),r=Math.max(x1,x2),b=Math.max(y1,y2);
+                    if(x<l||x>r||y<t||y>b||snapshot.stones[y*boardSize+x]==BoardRecognizer.EMPTY){
+                        message("指定範囲内の黒石か白石を選んでください");return true;
+                    }
+                    problem=new int[]{l,t,r,b,y*boardSize+x};
+                    problemButton.setText("詰碁 ON");
+                    finishProblemPicker();
+                    message("手番を選び、解析を押してください");
+                    return true;
+                }
+                return true;
+            }
+            @Override protected void onDraw(Canvas canvas){
+                super.onDraw(canvas);
+                if(x1<0)return;
+                pen.setColor(0xfff7b94a);pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(2));
+                canvas.drawRect(frame.left-left+(Math.min(x1,x2)-.44f)*dx,
+                    frame.top-top+(Math.min(y1,y2)-.44f)*dy,
+                    frame.left-left+(Math.max(x1,x2)+.44f)*dx,
+                    frame.top-top+(Math.max(y1,y2)+.44f)*dy,pen);
+            }
+        };
+        problemPicker=picker;
+        WindowManager.LayoutParams pp=params(right-left,bottom-top,"IgoProblemPicker");
+        pp.x=left;pp.y=top;
+        add(picker,pp);
+        picker.setOnLongClickListener(v->{finishProblemPicker();return true;});
+    }
+
+    private void finishProblemPicker(){
+        if(problemPicker!=null){
+            manager.removeView(problemPicker);windows.remove(problemPicker);problemPicker=null;
+        }
+        pending=null;confirmations=0;
+        if(!adjusting)captureFrame=new Rect(frame);
+        drawing.invalidate();
+    }
+
     private void showPositionMenu(View anchor) {
         PopupMenu popup = new PopupMenu(overlayContext, anchor);
         android.view.SubMenu saves = popup.getMenu().addSubMenu("現在の枠を保存");
@@ -332,6 +437,8 @@ public final class ReviewOverlayService extends Service {
     }
 
     private void applyPosition(Rect r) {
+        if(problemPicker!=null)finishProblemPicker();
+        clearProblem();
         captureFrame=null;
         frame.set(r);
         WindowManager.LayoutParams upper=(WindowManager.LayoutParams)upperHandle.getLayoutParams();
@@ -492,7 +599,7 @@ public final class ReviewOverlayService extends Service {
         stable=next;
         Log.d(TAG,"Board recognized: last="+(p.last<0?"none":(p.last%p.size+1)+","+(p.last/p.size+1))
             +", turn="+(turn==BoardRecognizer.BLACK?"black":"white"));
-        if(settings.auto()&&shown)analyze(next);
+        if(settings.auto()&&shown&&problem==null)analyze(next);
         else {
             generation++;if(task!=null)task.cancel(!settings.preferGpu());
             result=null;evaluated=null;drawing.invalidate();
@@ -507,12 +614,16 @@ public final class ReviewOverlayService extends Service {
         generation++;
         final int expected=generation;
         if(task!=null)task.cancel(!settings.preferGpu());
+        final int[] local=problem==null?null:problem.clone();
         evaluated=null;
         result=null;drawing.invalidate();
-        message("KataGoで解析中…");
+        if(local!=null&&(local[4]<0||local[4]>=p.stones.length||p.stones[local[4]]==BoardRecognizer.EMPTY)){
+            message("対象石がありません。詰碁範囲を再指定してください");return;
+        }
+        message(local==null?"KataGoで解析中…":"詰碁を解析中…");
         task=engine.submit(()->{
             try{
-                KataGoClient.Result computed=analysisEngine.analyze(p,p.turn);
+                KataGoClient.Result computed=analysisEngine.analyze(p,p.turn,local);
                 ui.post(()->{
                     if(generation!=expected)return;
                     evaluated=p;result=computed;drawing.invalidate();
@@ -520,7 +631,12 @@ public final class ReviewOverlayService extends Service {
                     String performance=computed.cached?" / キャッシュ":computed.searchMillis>0
                         ?String.format(Locale.JAPAN," / %d回 %.1f秒 (%.0f回/s)",computed.rootVisits,
                             computed.searchMillis/1000.0,computed.rootVisits*1000.0/computed.searchMillis):"";
-                    message(String.format(Locale.JAPAN,"%s番 勝率 %.1f%% / 形勢 %+.1f目",
+                    if(local!=null&&!computed.moves.isEmpty()){
+                        KataGoClient.Candidate best=computed.moves.get(0);
+                        boolean save=p.stones[local[4]]==p.turn;
+                        message(String.format(Locale.JAPAN,"詰碁 %s · %s %+.2f / %s",
+                            color,save?"生存指標":"捕獲指標",best.localScore,best.pv)+performance);
+                    }else message(String.format(Locale.JAPAN,"%s番 勝率 %.1f%% / 形勢 %+.1f目",
                         color,computed.winrate*100,computed.score)+performance);
                 });
             }catch(Exception e){
@@ -585,6 +701,12 @@ public final class ReviewOverlayService extends Service {
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(1.5f));
             paint.setColor(0xff40e080);
             canvas.drawRect(frame,paint);
+            if(problem!=null){
+                float dx=frame.width()/(float)(boardSize-1),dy=frame.height()/(float)(boardSize-1);
+                paint.setColor(0xfff7b94a);
+                canvas.drawRect(frame.left+(problem[0]-.44f)*dx,frame.top+(problem[1]-.44f)*dy,
+                    frame.left+(problem[2]+.44f)*dx,frame.top+(problem[3]+.44f)*dy,paint);
+            }
             canvas.restore();
             if(!shown||result==null||evaluated==null)return;
             canvas.save();canvas.translate(-origin[0],-origin[1]);
@@ -610,6 +732,11 @@ public final class ReviewOverlayService extends Service {
                 paint.setTextAlign(Paint.Align.CENTER);paint.setColor(Color.WHITE);
                 int metric=settings.metric();
                 float textScale=settings.fontScalePercent()/100f;
+                if(problem!=null&&Double.isFinite(move.localScore)){
+                    drawFittedText(canvas,String.format(Locale.JAPAN,"%+.2f",move.localScore),cx,cy+.07f*sy,
+                        Math.min(dp(13f),sy*.20f)*textScale,radius);
+                    continue;
+                }
                 if(metric==0||metric==2){
                     String win=String.format(Locale.JAPAN,"%.0f%%",move.winrate*100);
                     drawFittedText(canvas,win,cx,cy+(metric==2?-.025f: .07f)*sy,
