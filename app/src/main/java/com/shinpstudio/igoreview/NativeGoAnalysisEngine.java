@@ -390,6 +390,21 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
     static String coordinate(int index,int size){
         return ""+"ABCDEFGHJKLMN".charAt(index%size)+(size-index/size);
     }
+    // A single isolated problem: automatically include all stones and two
+    // extra intersections on each side for liberties, eyes and approach moves.
+    // The fifth element -1 means evaluate all original stones, not one chain.
+    static int[] automaticProblem(BoardRecognizer.Position board){
+        int l=board.size,t=board.size,r=-1,b=-1;
+        for(int i=0;i<board.stones.length;i++){
+            if(board.stones[i]!=BoardRecognizer.BLACK&&board.stones[i]!=BoardRecognizer.WHITE)continue;
+            int x=i%board.size,y=i/board.size;
+            l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+        }
+        if(r<0)return null;
+        int pad=2;
+        return new int[]{Math.max(0,l-pad),Math.max(0,t-pad),
+            Math.min(board.size-1,r+pad),Math.min(board.size-1,b+pad),-1};
+    }
     static String problemMoves(int size,int[] p){
         if(p.length!=5||p[0]<0||p[1]<0||p[2]>=size||p[3]>=size||p[0]>p[2]||p[1]>p[3])
             throw new IllegalArgumentException("詰碁範囲が不正です");
@@ -423,8 +438,10 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
         for(String line:response.split("\\r?\\n"))if(line.contains("rootInfo ")&&line.contains("info move "))last=line;
         if(last.isEmpty())throw new IllegalStateException("詰碁の解析結果がありません");
         KataGoClient.Result root=parseAnalysis(last,24,board.size);
-        List<Integer> group=targetGroup(board,problem[4]);
-        if(group.isEmpty())throw new IllegalStateException("対象の石を選択してください");
+        List<Integer> group=problem[4]>=0?targetGroup(board,problem[4]):new ArrayList<>();
+        if(problem[4]<0)for(int i=0;i<board.stones.length;i++)
+            if(inProblem(i,board.size,problem)&&(board.stones[i]==BoardRecognizer.BLACK||board.stones[i]==BoardRecognizer.WHITE))group.add(i);
+        if(group.isEmpty())throw new IllegalStateException("詰碁の石がありません");
         List<KataGoClient.Candidate> local=new ArrayList<>();
         Matcher seg=INFO.matcher(last);
         List<int[]> ranges=new ArrayList<>();
@@ -455,8 +472,9 @@ final class NativeGoAnalysisEngine implements GoAnalysisEngine {
             if(visits<=0||!Double.isFinite(win)||!Double.isFinite(lead))continue;
             local.add(new KataGoClient.Candidate(index,visits,win,lead,score,pv.toString()));
         }
-        // Ownership is relative to the side to move. Positive favors that side,
-        // whether the goal is saving its own chain or capturing the opposing chain.
+        // Ownership is relative to the side to move. Positive favors that side.
+        // In automatic mode average the ownership of all original stone locations,
+        // rewarding saving own stones and capturing opposing stones.
         local.sort(Comparator.<KataGoClient.Candidate>comparingDouble(c->c.localScore).reversed()
             .thenComparing(Comparator.comparingInt((KataGoClient.Candidate c)->c.visits).reversed()));
         if(local.isEmpty())throw new IllegalStateException("範囲内の候補手がありません");
