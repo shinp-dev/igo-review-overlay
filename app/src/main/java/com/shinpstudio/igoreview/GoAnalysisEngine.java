@@ -10,4 +10,8 @@ package com.shinpstudio.igoreview;
 interface GoAnalysisEngine extends AutoCloseable {
     @Override default void close() {}
     KataGoClient.Result analyze(BoardRecognizer.Position board, int sideToPlay) throws Exception;
+    default KataGoClient.Result analyze(BoardRecognizer.Position board,int sideToPlay,int[] problem) throws Exception {
+        if(problem!=null)throw new UnsupportedOperationException("詰碁モード非対応");
+        return analyze(board,sideToPlay);
+    }
 }
